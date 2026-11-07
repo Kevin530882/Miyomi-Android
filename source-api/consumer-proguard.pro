@@ -30,3 +30,7 @@
 -keep,allowoptimization class eu.kanade.tachiyomi.network.interceptor.RateLimitInterceptorKt { public protected *; }
 -keep,allowoptimization class eu.kanade.tachiyomi.network.interceptor.SpecificHostRateLimitInterceptorKt { public protected *; }
 -keep,allowoptimization class eu.kanade.tachiyomi.util.JsoupExtensionsKt { public protected *; }
+
+# Aniyomi extension ABI: loaded APKs link against these names and signatures.
+-keep class eu.kanade.tachiyomi.animesource.** { public protected *; }
+-keep interface eu.kanade.tachiyomi.animesource.** { public protected *; }

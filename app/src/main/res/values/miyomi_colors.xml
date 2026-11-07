@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="miyomi_icon_background">#FAFAF8</color>
+    <color name="miyomi_icon_foreground">#F4C542</color>
+    <color name="miyomi_icon_outline">#17191C</color>
+</resources>

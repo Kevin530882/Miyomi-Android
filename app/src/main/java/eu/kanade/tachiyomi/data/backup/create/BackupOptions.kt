@@ -14,6 +14,7 @@ data class BackupOptions(
     val extensionStores: Boolean = true,
     val sourceSettings: Boolean = true,
     val privateSettings: Boolean = false,
+    val videos: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -27,34 +28,38 @@ data class BackupOptions(
         extensionStores,
         sourceSettings,
         privateSettings,
+        videos,
     )
 
-    fun canCreate() = libraryEntries || categories || appSettings || extensionStores || sourceSettings
+    fun canCreate() = videos || libraryEntries || categories || appSettings || extensionStores || sourceSettings
 
     companion object {
         val libraryOptions = listOf(
+            Entry(label = MR.strings.label_videos, getter = BackupOptions::videos, setter = { options, enabled ->
+                options.copy(videos = enabled)
+            }),
             Entry(
                 label = MR.strings.manga,
                 getter = BackupOptions::libraryEntries,
                 setter = { options, enabled -> options.copy(libraryEntries = enabled) },
             ),
             Entry(
-                label = MR.strings.chapters,
+                label = MR.strings.backup_chapters_episodes,
                 getter = BackupOptions::chapters,
                 setter = { options, enabled -> options.copy(chapters = enabled) },
-                enabled = { it.libraryEntries },
+                enabled = { it.libraryEntries || it.videos },
             ),
             Entry(
                 label = MR.strings.track,
                 getter = BackupOptions::tracking,
                 setter = { options, enabled -> options.copy(tracking = enabled) },
-                enabled = { it.libraryEntries },
+                enabled = { it.libraryEntries || it.videos },
             ),
             Entry(
                 label = MR.strings.history,
                 getter = BackupOptions::history,
                 setter = { options, enabled -> options.copy(history = enabled) },
-                enabled = { it.libraryEntries },
+                enabled = { it.libraryEntries || it.videos },
             ),
             Entry(
                 label = MR.strings.categories,
@@ -65,7 +70,7 @@ data class BackupOptions(
                 label = MR.strings.non_library_settings,
                 getter = BackupOptions::readEntries,
                 setter = { options, enabled -> options.copy(readEntries = enabled) },
-                enabled = { it.libraryEntries },
+                enabled = { it.libraryEntries || it.videos },
             ),
         )
 
@@ -104,6 +109,7 @@ data class BackupOptions(
             extensionStores = array[7],
             sourceSettings = array[8],
             privateSettings = array[9],
+            videos = array.getOrElse(10) { true },
         )
     }
 

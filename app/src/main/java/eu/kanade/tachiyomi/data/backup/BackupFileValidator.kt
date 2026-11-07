@@ -10,6 +10,8 @@ import tachiyomi.domain.source.service.SourceManager
 
 @Inject
 class BackupFileValidator(
+    private val videoExtensions: mihon.feature.video.VideoExtensionManager,
+    private val json: kotlinx.serialization.json.Json,
     private val sourceManager: SourceManager,
     private val trackerManager: TrackerManager,
     private val backupDecoder: BackupDecoder,
@@ -28,6 +30,18 @@ class BackupFileValidator(
             }.backup
         } catch (e: Exception) {
             throw IllegalStateException(e)
+        }
+
+        val videos = backup.backupVideos?.let { json.decodeFromString<mihon.feature.video.VideoBackupData>(it) }
+        require(videos == null || videos.version == 1) { "Unsupported video backup version" }
+        videos?.entries?.flatMap { it.tracking }?.forEach { trackerIds += it.trackerId.toInt() }
+        val missingVideoSources = if (videos?.entries.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            videoExtensions.loadInstalled()
+            val installed = videoExtensions.installed.value.flatMap { it.sources }.map { it.id }.toSet()
+            videos!!.entries.map { it.title.sourceId }.distinct()
+                .filter { it != -1L && it !in installed }.map { "Video source $it" }
         }
 
         val sources = backup.backupSources.associate { it.sourceId to it.name }
@@ -50,7 +64,7 @@ class BackupFileValidator(
             .map { it.name }
             .sorted()
 
-        return Results(missingSources, missingTrackers)
+        return Results((missingSources + missingVideoSources).sorted(), missingTrackers)
     }
 
     data class Results(

@@ -18,6 +18,7 @@ import tachiyomi.domain.source.service.SourceManager
 
 @Inject
 class PreferenceBackupCreator(
+    private val videoExtensions: mihon.feature.video.VideoExtensionManager,
     private val sourceManager: SourceManager,
     private val preferenceStore: PreferenceStore,
 ) {
@@ -28,7 +29,19 @@ class PreferenceBackupCreator(
     }
 
     suspend fun createSource(includePrivatePreferences: Boolean): List<BackupSourcePreferences> {
-        return sourceManager.getAll()
+        videoExtensions.loadInstalled()
+        val videos = videoExtensions.installed.value.flatMap { it.sources }
+            .filterIsInstance<eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource>()
+            .map { source ->
+                val key = "source_${source.id}"
+                BackupSourcePreferences(
+                    key,
+                    eu.kanade.tachiyomi.animesource.sourcePreferences(
+                        key,
+                    ).all.toBackupPreferences().withPrivatePreferences(includePrivatePreferences),
+                )
+            }
+        return videos + sourceManager.getAll()
             .filterIsInstance<ConfigurableSource>()
             .map {
                 BackupSourcePreferences(

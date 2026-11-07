@@ -113,6 +113,14 @@ interface AppGraph : ViewModelGraph {
     val json: Json
     val protoBuf: ProtoBuf
     val xml: XML
+    val videoExtensions: mihon.feature.video.VideoExtensionManager
+    val videoStore: mihon.feature.video.VideoStore
+    val videoLibrary: mihon.feature.video.VideoLibrary
+    val videoTracking: mihon.feature.video.VideoTrackingClient
+    val videoStreams: mihon.feature.video.VideoStreams
+    val videoPlayback: mihon.feature.video.VideoPlayback
+    val videoHome: mihon.feature.video.VideoHomeRepository
+
     val networkHelper: NetworkHelper
     val javaScriptEngine: JavaScriptEngine
 

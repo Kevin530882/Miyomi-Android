@@ -70,8 +70,8 @@ data object LibraryTab : Tab {
             val isSelected = LocalTabNavigator.current.current.key == key
             val image = AnimatedImageVector.animatedVectorResource(R.drawable.animated_library)
             return TabOptions(
-                index = 0u,
-                title = stringResource(MR.strings.label_library),
+                index = 1u,
+                title = stringResource(MR.strings.label_comics),
                 icon = rememberAnimatedVectorPainter(image, isSelected),
             )
         }
@@ -109,7 +109,7 @@ data object LibraryTab : Tab {
         Scaffold(
             topBar = { scrollBehavior ->
                 val title = state.getToolbarTitle(
-                    defaultTitle = stringResource(MR.strings.label_library),
+                    defaultTitle = stringResource(MR.strings.label_comics),
                     defaultCategoryTitle = stringResource(MR.strings.label_default),
                     page = state.coercedActiveCategoryIndex,
                 )

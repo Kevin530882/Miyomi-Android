@@ -54,6 +54,7 @@ class BackupCreator(
     private val preferenceBackupCreator: PreferenceBackupCreator,
     private val extensionStoresBackupCreator: ExtensionStoresBackupCreator,
     private val sourcesBackupCreator: SourcesBackupCreator,
+    private val videoBackup: mihon.feature.video.VideoBackup,
     private val backupFileValidator: BackupFileValidator,
 ) {
     @AssistedFactory
@@ -103,6 +104,7 @@ class BackupCreator(
                     writer.writeMetadata(
                         Backup(
                             backupManga = emptyList(),
+                            backupVideos = videoBackup.create(options),
                             backupCategories = backupCategories(options),
                             backupSources = backupSources(sourceIds),
                             backupPreferences = backupAppPreferences(options),

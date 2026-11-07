@@ -1,16 +1,18 @@
 package eu.kanade.presentation.more
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.R
@@ -23,13 +25,16 @@ fun LogoHeader(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_mihon),
+        Image(
+            painter = painterResource(
+                if (isSystemInDarkTheme()) R.drawable.ic_miyomi_logo_dark else R.drawable.ic_miyomi_logo_light,
+            ),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .padding(iconPadding)
-                .size(64.dp),
+                .width(64.dp)
+                .aspectRatio(348f / 307f),
         )
 
         HorizontalDivider()

@@ -51,7 +51,10 @@ data object UpdatesTab : Tab {
     }
 
     @Composable
-    override fun Content() {
+    override fun Content() = Content(active = true)
+
+    @Composable
+    fun Content(active: Boolean) {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = metroViewModel<UpdatesViewModel>()
@@ -115,8 +118,8 @@ data object UpdatesTab : Tab {
             }
         }
 
-        LaunchedEffect(state.selectionMode) {
-            HomeScreen.showBottomNav(!state.selectionMode)
+        LaunchedEffect(state.selectionMode, active) {
+            if (active) HomeScreen.showBottomNav(!state.selectionMode)
         }
 
         LaunchedEffect(state.isLoading) {
@@ -124,11 +127,11 @@ data object UpdatesTab : Tab {
                 (context as? MainActivity)?.ready = true
             }
         }
-        DisposableEffect(Unit) {
-            viewModel.resetNewUpdatesCount()
+        DisposableEffect(active) {
+            if (active) viewModel.resetNewUpdatesCount()
 
             onDispose {
-                viewModel.resetNewUpdatesCount()
+                if (active) viewModel.resetNewUpdatesCount()
             }
         }
     }

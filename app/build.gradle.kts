@@ -37,8 +37,8 @@ android {
     defaultConfig {
         applicationId = "app.mihon"
 
-        versionCode = 39
-        versionName = "0.21.3"
+        versionCode = 43
+        versionName = "0.21.3-miyomi.4"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
@@ -74,6 +74,11 @@ android {
             isPseudoLocalesEnabled = true
         }
         val release = getByName("release") {
+            // Preserve the installed development app's data when replacing it with a release.
+            if (providers.gradleProperty("replace-debug").map { it.toBooleanStrict() }.getOrElse(false)) {
+                applicationIdSuffix = ".dev"
+            }
+
             isMinifyEnabled = true
             isShrinkResources = true
 
@@ -219,6 +224,12 @@ dependencies {
     implementation(projects.presentationCore)
     implementation(projects.presentationWidget)
     implementation(projects.telemetry)
+
+    // Keep Media3 aligned on a version supporting older Android devices.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
 
     // Compose
     implementation(libs.androidx.activity.compose)

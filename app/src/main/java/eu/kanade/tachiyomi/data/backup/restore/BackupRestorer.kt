@@ -50,6 +50,7 @@ class BackupRestorer(
     private val preferenceRestorer: PreferenceRestorer,
     private val extensionStoreRestorer: ExtensionStoreRestorer,
     private val mangaRestorer: MangaRestorer,
+    private val videoBackup: mihon.feature.video.VideoBackup,
     private val backupDecoder: BackupDecoder,
     private val sourceManager: SourceManager,
     private val stubSourceRepository: StubSourceRepository,
@@ -118,6 +119,15 @@ class BackupRestorer(
         }
         if (options.sourceSettings) {
             restoreAmount += 1
+        }
+
+        if (backup.backupVideos != null && (options.videos || options.extensionStores)) {
+            try {
+                videoBackup.restore(backup.backupVideos, options)
+            } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                errors.add(Date() to "Video restore: ${e.message}")
+            }
         }
 
         coroutineScope {

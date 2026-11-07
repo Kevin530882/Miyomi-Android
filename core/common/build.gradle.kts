@@ -6,8 +6,20 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val allowInsecureTls = providers.gradleProperty("allow-insecure-tls")
+    .map { it.toBooleanStrict() }
+    .getOrElse(false)
+
 android {
     namespace = "eu.kanade.tachiyomi.core.common"
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    defaultConfig {
+        buildConfigField("boolean", "ALLOW_INSECURE_TLS", allowInsecureTls.toString())
+    }
 }
 
 kotlin {

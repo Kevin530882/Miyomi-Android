@@ -11,9 +11,11 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
 import mihon.app.di.appGraph
 import mihon.domain.extension.model.ContentWarning
+import mihon.feature.video.VideoRepositoriesScreen
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -34,6 +36,7 @@ object SettingsBrowseScreen : SearchableSettings {
         val getExtensionStoreCountAsFlow = remember { context.appGraph.getExtensionStoreCountAsFlow }
 
         val reposCount by getExtensionStoreCountAsFlow().collectAsState(0)
+        val videoRepos by context.appGraph.videoExtensions.repositories.collectAsState()
 
         return listOf(
             Preference.PreferenceGroup(
@@ -44,11 +47,16 @@ object SettingsBrowseScreen : SearchableSettings {
                         title = stringResource(MR.strings.pref_hide_in_library_items),
                     ),
                     Preference.PreferenceItem.TextPreference(
-                        title = stringResource(MR.strings.extensionStores),
+                        title = androidx.compose.ui.res.stringResource(R.string.comic_repositories_title),
                         subtitle = pluralStringResource(MR.plurals.num_repos, reposCount.toInt(), reposCount),
                         onClick = {
                             navigator.push(ExtensionStoresScreen())
                         },
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = androidx.compose.ui.res.stringResource(R.string.video_repositories_title),
+                        subtitle = pluralStringResource(MR.plurals.num_repos, videoRepos.size, videoRepos.size),
+                        onClick = { navigator.push(VideoRepositoriesScreen) },
                     ),
                 ),
             ),

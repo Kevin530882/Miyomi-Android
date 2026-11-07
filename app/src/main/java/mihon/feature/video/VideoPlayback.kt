@@ -1,0 +1,38 @@
+package mihon.feature.video
+
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import mihon.core.metro.AppCoroutineScope
+
+/** Application scope lets the final progress write finish after the player activity closes. */
+@Inject
+@SingleIn(AppScope::class)
+class VideoPlayback(
+    private val store: VideoStore,
+    private val tracking: VideoTrackingClient,
+    @AppCoroutineScope private val scope: CoroutineScope,
+) {
+    private val lock = Mutex()
+
+    fun save(
+        episode: VideoEpisode,
+        position: Long,
+        duration: Long,
+        ended: Boolean,
+        sync: Boolean,
+        playedMillis: Long = 0,
+    ) = scope.launch {
+        lock.withLock {
+            val watched = VideoProgress.isWatched(position, duration, ended)
+            store.progress(episode.id, position, duration, watched, playedMillis)
+            if (position > 0) tracking.recordPlayback(episode.titleId)
+            if (watched) tracking.recordCompletion(episode.titleId)
+        }
+        if (sync) tracking.sync(episode.titleId)
+    }
+}

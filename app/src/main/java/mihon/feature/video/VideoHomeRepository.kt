@@ -1,0 +1,257 @@
+package mihon.feature.video
+
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import mihon.core.metro.AppCoroutineScope
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
+import kotlin.coroutines.cancellation.CancellationException
+
+data class VideoHomeSource(
+    val id: Long,
+    val name: String,
+    val language: String,
+    val extension: String,
+    val version: Long,
+) {
+    val key: String get() = "$extension:$version:$id"
+}
+
+enum class VideoHomeRailKind { POPULAR, LATEST, GENRE }
+
+data class VideoHomeRail(
+    val key: String,
+    val kind: VideoHomeRailKind,
+    val titles: List<VideoTitle>,
+    val genre: String? = null,
+)
+
+data class VideoHomeFeed(
+    val rails: List<VideoHomeRail> = emptyList(),
+    val loading: Boolean = false,
+    val errors: List<String> = emptyList(),
+    val fetchedAt: Long? = null,
+) {
+    val featured: VideoTitle? get() = rails.firstOrNull { it.titles.isNotEmpty() }?.titles?.first()
+
+    fun isFresh(now: Long): Boolean = fetchedAt?.let { now - it in 0 until CACHE_DURATION_MS } ?: false
+
+    companion object {
+        internal const val CACHE_DURATION_MS = 15 * 60 * 1000L
+    }
+}
+
+data class VideoHomeState(
+    val sources: List<VideoHomeSource> = emptyList(),
+    val selected: VideoHomeSource? = null,
+    val feed: VideoHomeFeed = VideoHomeFeed(),
+    val initializing: Boolean = true,
+    val sourceError: String? = null,
+)
+
+/** Session cache outlives the composable. Each source owns its requests and cached rails. */
+@Inject
+@SingleIn(AppScope::class)
+class VideoHomeRepository(
+    private val extensions: VideoExtensionManager,
+    preferences: PreferenceStore,
+    @AppCoroutineScope private val scope: CoroutineScope,
+) {
+    private val selectedSource = preferences.getLong(Preference.appStateKey("video_home_source"), 0)
+    private val lock = Any()
+    private val cache = LinkedHashMap<String, VideoHomeFeed>(8, 0.75f, true)
+    private val requests = mutableMapOf<String, Job>()
+    private val _state = MutableStateFlow(VideoHomeState())
+    val state = _state.asStateFlow()
+    private var observing = false
+    internal var nowMillis: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    fun activate() {
+        synchronized(lock) {
+            if (!observing) {
+                observing = true
+                scope.launch {
+                    extensions.installed.collect { installed -> reconcile(installed) }
+                }
+            }
+        }
+        // Scan installed APKs, without requesting repository indexes or discarding cached catalogs.
+        scope.launch {
+            try {
+                extensions.loadInstalled()
+                reconcile(extensions.installed.value)
+                synchronized(lock) { _state.value = _state.value.copy(initializing = false, sourceError = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                synchronized(lock) {
+                    _state.value =
+                        _state.value.copy(initializing = false, sourceError = e.message ?: "Sources unavailable")
+                }
+            }
+        }
+    }
+
+    private fun reconcile(installed: List<InstalledVideoExtension>) {
+        synchronized(lock) {
+            val sources = installed.filter { it.error == null }.flatMap { extension ->
+                extension.sources.map { source ->
+                    VideoHomeSource(source.id, source.name, source.lang, extension.pkg, extension.versionCode)
+                }
+            }.distinctBy { it.id }.sortedWith(compareBy({ it.name.lowercase() }, { it.language }))
+            val validKeys = sources.map { it.key }.toSet()
+            cache.keys.retainAll(validKeys)
+            requests.keys.toList().filterNot { it in validKeys }.forEach { requests.remove(it)?.cancel() }
+            val selected = sources.firstOrNull { it.id == selectedSource.get() } ?: sources.firstOrNull()
+            if (selected != null) selectedSource.set(selected.id)
+            _state.value = _state.value.copy(sources = sources, selected = selected)
+            publish()
+            selected?.let { load(it, force = false) }
+        }
+    }
+
+    fun select(sourceId: Long) {
+        synchronized(lock) {
+            val source = _state.value.sources.firstOrNull { it.id == sourceId } ?: return
+            selectedSource.set(source.id)
+            _state.value = _state.value.copy(selected = source)
+            publish()
+            load(source, force = false)
+        }
+    }
+
+    fun refresh() {
+        synchronized(lock) {
+            val selected = _state.value.selected
+            if (selected == null) activate() else load(selected, force = true)
+        }
+    }
+
+    fun invalidate(sourceId: Long) {
+        synchronized(lock) {
+            val choice = _state.value.sources.firstOrNull { it.id == sourceId } ?: return
+            requests.remove(choice.key)?.cancel()
+            cache.remove(choice.key)
+            publish()
+            if (_state.value.selected?.id == sourceId) load(choice, force = true)
+        }
+    }
+
+    fun sourceSettingsChanged(sourceId: Long) {
+        scope.launch {
+            try {
+                extensions.reloadSource(sourceId)
+                invalidate(sourceId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                synchronized(lock) { _state.value = _state.value.copy(sourceError = e.message) }
+            }
+        }
+    }
+
+    private fun load(choice: VideoHomeSource, force: Boolean) {
+        if (requests.containsKey(choice.key)) return
+        val previous = cache[choice.key] ?: VideoHomeFeed()
+        if (!force && previous.isFresh(nowMillis())) return
+        cache[choice.key] = previous.copy(loading = true, errors = emptyList())
+        publish()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val source = extensions.source(choice.id)
+                val fetched = fetch(source)
+                synchronized(lock) {
+                    if (_state.value.sources.any { it.key == choice.key }) {
+                        val rails = if (fetched.rails.isEmpty() &&
+                            fetched.errors.isNotEmpty()
+                        ) {
+                            previous.rails
+                        } else {
+                            fetched.rails
+                        }
+                        cache[choice.key] = fetched.copy(rails = rails, fetchedAt = nowMillis())
+                        evict()
+                        publish()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                synchronized(lock) {
+                    if (_state.value.sources.any { it.key == choice.key }) {
+                        cache[choice.key] =
+                            previous.copy(errors = listOf(e.message ?: "Catalog unavailable"), fetchedAt = nowMillis())
+                        publish()
+                    }
+                }
+            }
+        }
+        requests[choice.key] = job
+        job.invokeOnCompletion {
+            synchronized(lock) {
+                if (requests[choice.key] === job) requests.remove(choice.key)
+            }
+        }
+        job.start()
+    }
+
+    private suspend fun fetch(source: AnimeSource): VideoHomeFeed = coroutineScope {
+        val popular = async { listing { source.getPopularAnime(1) } }
+        val latest = if (source.supportsLatest) async { listing { source.getLatestUpdates(1) } } else null
+        val popularResult = popular.await()
+        val latestResult = latest?.await()
+        val rails = buildList {
+            popularResult.getOrNull()?.let {
+                add(VideoHomeRail("popular", VideoHomeRailKind.POPULAR, titles(source.id, it)))
+            }
+            latestResult?.getOrNull()?.let {
+                add(VideoHomeRail("latest", VideoHomeRailKind.LATEST, titles(source.id, it)))
+            }
+        }.filter { it.titles.isNotEmpty() }
+        val genres = rails.flatMap { it.titles }.distinctBy { it.url }.flatMap { title ->
+            title.genre.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { it to title }
+        }.groupBy({ it.first }, { it.second }).filterValues { it.size >= 3 }.entries.take(4).map { (genre, titles) ->
+            VideoHomeRail("genre:$genre", VideoHomeRailKind.GENRE, titles, genre)
+        }
+        VideoHomeFeed(
+            rails = rails + genres,
+            errors = listOfNotNull(
+                popularResult.exceptionOrNull()?.let { "Popular: ${it.message}" },
+                latestResult?.exceptionOrNull()?.let { "Recently added: ${it.message}" },
+            ),
+        )
+    }
+
+    private suspend fun listing(fetch: suspend () -> AnimesPage): Result<AnimesPage> = try {
+        Result.success(fetch())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    private fun titles(sourceId: Long, page: AnimesPage) = page.animes.map { VideoTitle.from(sourceId, it) }
+        .filter { it.url.isNotBlank() && it.title.isNotBlank() }.distinctBy { it.url }
+
+    private fun publish() {
+        _state.value = _state.value.copy(feed = _state.value.selected?.let { cache[it.key] } ?: VideoHomeFeed())
+    }
+
+    private fun evict() {
+        while (cache.size > 8) {
+            val key = cache.keys.firstOrNull { it != _state.value.selected?.key && it !in requests } ?: break
+            cache.remove(key)
+        }
+    }
+}

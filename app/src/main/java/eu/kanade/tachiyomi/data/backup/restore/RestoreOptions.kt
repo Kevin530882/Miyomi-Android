@@ -9,6 +9,7 @@ data class RestoreOptions(
     val appSettings: Boolean = true,
     val extensionStores: Boolean = true,
     val sourceSettings: Boolean = true,
+    val videos: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -17,12 +18,16 @@ data class RestoreOptions(
         appSettings,
         extensionStores,
         sourceSettings,
+        videos,
     )
 
-    fun canRestore() = libraryEntries || categories || appSettings || extensionStores || sourceSettings
+    fun canRestore() = videos || libraryEntries || categories || appSettings || extensionStores || sourceSettings
 
     companion object {
         val options = listOf(
+            Entry(label = MR.strings.label_videos, getter = RestoreOptions::videos, setter = { options, enabled ->
+                options.copy(videos = enabled)
+            }),
             Entry(
                 label = MR.strings.label_library,
                 getter = RestoreOptions::libraryEntries,
@@ -56,6 +61,7 @@ data class RestoreOptions(
             appSettings = array[2],
             extensionStores = array[3],
             sourceSettings = array[4],
+            videos = array.getOrElse(5) { true },
         )
     }
 
