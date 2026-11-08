@@ -4,14 +4,21 @@
         <vector android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
             <path android:fillColor="#00000000" android:strokeColor="#000000" android:strokeWidth="2" android:strokeLineJoin="round"
                 android:pathData="M4,3L20,3Q22,3 22,5L22,19Q22,21 20,21L4,21Q2,21 2,19L2,5Q2,3 4,3Z M10,7L10,17L17,12Z" />
-            <path android:name="fill" android:fillColor="#000000" android:fillAlpha="0" android:fillType="evenOdd"
-                android:pathData="M4,3L20,3Q22,3 22,5L22,19Q22,21 20,21L4,21Q2,21 2,19L2,5Q2,3 4,3Z M10,7L10,17L17,12Z" />
+            <group>
+                <clip-path android:fillType="evenOdd"
+                    android:pathData="M4,3L20,3Q22,3 22,5L22,19Q22,21 20,21L4,21Q2,21 2,19L2,5Q2,3 4,3Z M10,7L10,17L17,12Z" />
+                <path android:name="fill" android:fillColor="#000000" android:fillType="evenOdd"
+                    android:pathData="M2,3L22,3L22,21L2,21Z M3,4L21,4L21,20L3,20Z" />
+            </group>
         </vector>
     </aapt:attr>
     <target android:name="fill">
         <aapt:attr name="android:animation">
             <objectAnimator android:duration="300" android:interpolator="@android:interpolator/fast_out_slow_in"
-                android:propertyName="fillAlpha" android:valueFrom="0" android:valueTo="1" android:valueType="floatType" />
+                android:propertyName="pathData"
+                android:valueFrom="M2,3L22,3L22,21L2,21Z M3,4L21,4L21,20L3,20Z"
+                android:valueTo="M2,3L22,3L22,21L2,21Z M12,12L12,12L12,12L12,12Z"
+                android:valueType="pathType" />
         </aapt:attr>
     </target>
 </animated-vector>

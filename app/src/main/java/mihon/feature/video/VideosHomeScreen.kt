@@ -418,7 +418,10 @@ private fun FeaturedVideo(
 
 @Composable
 private fun VideoSectionHeading(label: String, seeAll: () -> Unit) {
-    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = seeAll).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             label,
             Modifier.weight(1f, fill = false),
@@ -427,7 +430,7 @@ private fun VideoSectionHeading(label: String, seeAll: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        IconButton(onClick = seeAll) { Icon(MaterialSymbols.AutoMirroredRounded.ArrowForward, "See all $label") }
+        Icon(MaterialSymbols.AutoMirroredRounded.ArrowForward, null, Modifier.padding(horizontal = 12.dp))
     }
 }
 

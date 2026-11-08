@@ -2,6 +2,7 @@ package mihon.feature.video
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,19 +64,22 @@ import mihon.icons.materialsymbols.rounded.Favorite
 import mihon.icons.materialsymbols.rounded.Sync
 import mihon.icons.materialsymbols.roundedfilled.Favorite
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
+import java.io.File
 
 /** Every video surface uses the extension's image headers, including hotlink-protected covers. */
 @Composable
 internal fun VideoArtwork(title: VideoTitle, hero: Boolean = false, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val installed by context.appGraph.videoExtensions.installed.collectAsStateWithLifecycle()
-    val primary = if (hero) title.background ?: title.cover else title.cover
+    val custom = videoCustomCover(context, title).takeIf { it.isFile }
+    val primary: Any? = if (hero) title.background ?: custom ?: title.cover else custom ?: title.cover
     var fallback by remember(primary, title.catalogCover) { mutableStateOf(false) }
-    val request = remember(primary, fallback, title.catalogCover, installed) {
+    val request = remember(primary, fallback, title.catalogCover, title.customCoverVersion, installed) {
         val headers = NetworkHeaders.Builder()
         val source = installed.flatMap { it.sources }.firstOrNull { it.id == title.sourceId } as? AnimeHttpSource
         source?.headers?.forEach { (name, value) -> headers.set(name, value) }
         ImageRequest.Builder(context).data(if (fallback) title.catalogCover ?: title.cover else primary)
+            .memoryCacheKey("video-cover:${title.id}:$primary:${title.customCoverVersion}:$fallback")
             .httpHeaders(headers.build()).crossfade(220).build()
     }
     Box(modifier, contentAlignment = Alignment.Center) {
@@ -91,6 +95,9 @@ internal fun VideoArtwork(title: VideoTitle, hero: Boolean = false, modifier: Mo
     }
 }
 
+internal fun videoCustomCover(context: android.content.Context, title: VideoTitle) =
+    File(context.filesDir, "video_covers/${title.id}.png")
+
 @Composable
 internal fun VideoGridItem(title: VideoTitle, modifier: Modifier = Modifier, open: () -> Unit) {
     Box(modifier.clip(MaterialTheme.shapes.small).clickable(onClick = open).padding(4.dp)) {
@@ -102,7 +109,12 @@ internal fun VideoGridItem(title: VideoTitle, modifier: Modifier = Modifier, ope
 }
 
 @Composable
-internal fun VideoCategoryDialog(title: VideoTitle, dismiss: () -> Unit, save: (VideoTitle) -> Unit) {
+internal fun VideoCategoryDialog(
+    title: VideoTitle,
+    dismiss: () -> Unit,
+    showRemoveAction: Boolean = true,
+    save: (VideoTitle) -> Unit,
+) {
     var selected by remember(title.id) {
         mutableStateOf(if (title.favorite) title.libraryCategories().toSet() else emptySet())
     }
@@ -133,10 +145,10 @@ internal fun VideoCategoryDialog(title: VideoTitle, dismiss: () -> Unit, save: (
         },
         dismissButton = {
             Row {
-                if (title.favorite) {
-                    TextButton(onClick = {
-                        save(title.copy(favorite = false, categories = emptyList()))
-                    }) { Text("Remove from library") }
+                if (showRemoveAction && title.favorite) {
+                    TextButton(onClick = { save(title.copy(favorite = false, categories = emptyList())) }) {
+                        Text("Remove from library")
+                    }
                 }
                 TextButton(onClick = dismiss) { Text("Cancel") }
             }
@@ -162,12 +174,18 @@ internal fun VideoInfoHeader(
     title: VideoTitle,
     resume: VideoEpisode?,
     library: () -> Unit,
+    editCategories: () -> Unit,
+    cover: () -> Unit,
     tracking: () -> Unit,
     play: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            VideoArtwork(title, modifier = Modifier.width(112.dp).aspectRatio(0.67f).clip(MaterialTheme.shapes.small))
+            VideoArtwork(
+                title,
+                modifier = Modifier.width(112.dp).aspectRatio(0.67f)
+                    .clip(MaterialTheme.shapes.small).clickable(onClickLabel = "View cover", onClick = cover),
+            )
             Column(
                 Modifier.weight(1f).height(112.dp / 0.67f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,6 +228,7 @@ internal fun VideoInfoHeader(
                 if (title.favorite) "In library" else "Add to library",
                 Modifier.weight(1f),
                 library,
+                editCategories,
             )
             VideoInfoAction(MaterialSymbols.Rounded.Sync, "Tracking", Modifier.weight(1f), tracking)
             FilledTonalButton(
@@ -257,9 +276,15 @@ internal fun VideoInfoHeader(
 }
 
 @Composable
-private fun VideoInfoAction(icon: ImageVector, label: String, modifier: Modifier, click: () -> Unit) {
+private fun VideoInfoAction(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier,
+    click: () -> Unit,
+    longClick: (() -> Unit)? = null,
+) {
     Column(
-        modifier.clickable(onClick = click).padding(vertical = 8.dp),
+        modifier.combinedClickable(onClick = click, onLongClick = longClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, label)

@@ -66,7 +66,7 @@ class LibraryUpdateNotifier(
     val progressNotificationBuilder by lazy {
         context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
             setContentTitle(context.stringResource(MR.strings.app_name))
-            setSmallIcon(MaterialSymbolsR.drawable.rounded_refresh)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
             setOngoing(true)
             setOnlyAlertOnce(true)
             addAction(
@@ -137,7 +137,7 @@ class LibraryUpdateNotifier(
             setStyle(
                 NotificationCompat.BigTextStyle().bigText(context.stringResource(MR.strings.notification_size_warning)),
             )
-            setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_warning)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
             setTimeoutAfter(Downloader.WARNING_NOTIF_TIMEOUT_MS)
             setContentIntent(NotificationHandler.openUrl(context, HELP_WARNING_URL))
         }

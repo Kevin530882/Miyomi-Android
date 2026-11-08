@@ -37,7 +37,7 @@ class VideoExtensionStoreService(
     suspend fun fetch(indexUrl: String): Result<ExtensionStore> = withContext(Dispatchers.IO) { fetchStore(indexUrl) }
 
     private suspend fun fetchStore(indexUrl: String): Result<ExtensionStore> {
-        var updatedIndexUrl: String = indexUrl
+        var updatedIndexUrl: String = extensionResourceUrl(indexUrl)
         return try {
             val response = network.client.newCall(GET(updatedIndexUrl)).awaitSuccess()
             val store = response.body.source().decompressIfGzipped().use { source ->
@@ -47,7 +47,7 @@ class VideoExtensionStoreService(
                         if (!indexUrl.endsWith("/index.min.json")) {
                             throw IllegalArgumentException("Provided legacy store url is not valid")
                         }
-                        updatedIndexUrl = indexUrl.replace("/index.min.json", "/repo.json")
+                        updatedIndexUrl = updatedIndexUrl.replace("/index.min.json", "/repo.json")
                         network.client.newCall(GET(updatedIndexUrl)).awaitSuccess().body.source().use {
                             json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it)
                         }
@@ -81,7 +81,9 @@ class VideoExtensionStoreService(
     suspend fun getExtensions(store: ExtensionStore): Result<List<Extension.Available>> = withContext(Dispatchers.IO) {
         try {
             val extensions = if (store.extensionListUrl != null) {
-                val response = network.client.newCall(GET(store.extensionListUrl!!)).awaitSuccess()
+                val response = network.client.newCall(
+                    GET(extensionResourceUrl(store.extensionListUrl!!)),
+                ).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
                     when (source.peek().readByte()) {
                         // "{..."
@@ -93,7 +95,7 @@ class VideoExtensionStoreService(
                         .toAvailableExtensions(store)
                 }
             } else if (!store.isLegacy) {
-                val response = network.client.newCall(GET(store.indexUrl)).awaitSuccess()
+                val response = network.client.newCall(GET(extensionResourceUrl(store.indexUrl))).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
                     when (source.peek().readByte()) {
                         // "{..."
@@ -104,7 +106,7 @@ class VideoExtensionStoreService(
                         .toAvailableExtensions(store)
                 }
             } else {
-                val storeBaseUrl = store.indexUrl.removeSuffix("/repo.json")
+                val storeBaseUrl = extensionResourceUrl(store.indexUrl).removeSuffix("/repo.json")
                 val response = network.client.newCall(GET("$storeBaseUrl/index.min.json")).awaitSuccess()
                 response.body.source().use { source ->
                     json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(source)

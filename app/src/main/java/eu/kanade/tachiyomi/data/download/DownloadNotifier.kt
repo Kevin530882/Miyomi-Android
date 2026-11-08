@@ -81,7 +81,7 @@ class DownloadNotifier(
         with(progressNotificationBuilder) {
             if (!isDownloading) {
                 context.cancelNotification(Notifications.ID_DOWNLOAD_CHAPTER_PAUSED)
-                setSmallIcon(android.R.drawable.stat_sys_download)
+                setSmallIcon(R.drawable.ic_miyomi_notification)
                 clearActions()
                 // Open download manager when clicked
                 setContentIntent(NotificationHandler.openDownloadManagerPendingActivity(context))
@@ -138,7 +138,7 @@ class DownloadNotifier(
         ) {
             setContentTitle(context.stringResource(MR.strings.chapter_paused))
             setContentText(context.stringResource(MR.strings.download_notifier_download_paused))
-            setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_pause)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
             setOnlyAlertOnce(true)
             // Open download manager when clicked
             setContentIntent(NotificationHandler.openDownloadManagerPendingActivity(context))
@@ -186,7 +186,7 @@ class DownloadNotifier(
         ) {
             setContentTitle(context.stringResource(MR.strings.download_notifier_downloader_title))
             setStyle(NotificationCompat.BigTextStyle().bigText(reason))
-            setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_warning)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
             setAutoCancel(true)
             setContentIntent(NotificationHandler.openDownloadManagerPendingActivity(context))
             if (mangaId != null) {
@@ -222,7 +222,7 @@ class DownloadNotifier(
                 mangaTitle?.plus(": $chapter") ?: context.stringResource(MR.strings.download_notifier_downloader_title),
             )
             setContentText(error ?: context.stringResource(MR.strings.download_notifier_unknown_error))
-            setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_warning)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
             setContentIntent(NotificationHandler.openDownloadManagerPendingActivity(context))
             if (mangaId != null) {
                 addAction(

@@ -300,6 +300,23 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
 
     suspend fun tracks(titleId: Long): List<VideoTracking> = withContext(Dispatchers.IO) { tracksInternal(titleId) }
 
+    suspend fun markWatched(titleIds: Set<Long>, watched: Boolean) = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            titleIds.forEach { id ->
+                db.execSQL(
+                    "UPDATE episodes SET watched=?, position=? WHERE title_id=?",
+                    arrayOf(if (watched) 1 else 0, 0, id),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        revision.update { it + 1 }
+    }
+
     private fun tracksInternal(titleId: Long): List<VideoTracking> =
         readableDatabase.rawQuery("SELECT data FROM tracking WHERE title_id=?", arrayOf(titleId.toString())).use { c ->
             buildList { while (c.moveToNext()) add(json.decodeFromString<VideoTracking>(c.getString(0))) }

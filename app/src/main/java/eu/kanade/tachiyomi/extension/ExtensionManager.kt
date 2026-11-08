@@ -23,7 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -188,10 +189,12 @@ class ExtensionManager(
      */
     suspend fun findAvailableExtensions() {
         val extensions: List<Extension.Available> = try {
+            updateExtensionStores()
             fetchExtensions()
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             logcat(LogPriority.ERROR, e)
-            withContext(Dispatchers.Main) { context.toast(MR.strings.extension_api_error) }
+            withContext(Dispatchers.Main) { context.toast(e.message ?: "Unable to refresh extension repositories") }
             return
         }
 
@@ -283,9 +286,26 @@ class ExtensionManager(
      * @param extension The extension to be updated.
      */
     fun updateExtension(extension: Extension.Installed): Flow<InstallStep> {
-        val update = extension.findUpdate(availableExtensionListFlow.value) ?: return emptyFlow()
-        val isUpdateForPrivatelyInstalled = !extension.isShared
-        return installer.downloadAndInstall(update, isUpdateForPrivatelyInstalled)
+        return flow {
+            emit(InstallStep.Pending)
+            try {
+                // Listings may point at release assets removed since the last update check.
+                // Refresh both the repository metadata and listing before resolving the APK URL.
+                updateExtensionStores()
+                val available = fetchExtensions()
+                setAvailableExtensions(available)
+                val update = extension.findUpdate(available)
+                if (update == null) {
+                    emit(InstallStep.Idle)
+                } else {
+                    emitAll(installer.downloadAndInstall(update, !extension.isShared))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emit(InstallStep.Error(e.message ?: "Unable to refresh extension repository"))
+            }
+        }
     }
 
     fun cancelInstallUpdateExtension(extension: Extension) {

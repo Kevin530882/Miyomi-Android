@@ -341,6 +341,7 @@ private fun ExtensionItemContent(
     Column(
         modifier = modifier.padding(start = MaterialTheme.padding.medium),
     ) {
+        var errorDetails by remember { mutableStateOf(false) }
         Text(
             text = extension.name,
             maxLines = 1,
@@ -359,6 +360,26 @@ private fun ExtensionItemContent(
         }
 
         ExtensionItemMetadata(extension = extension, installStep = installStep)
+        if (installStep is InstallStep.Error) {
+            Text(
+                text = installStep.message,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { errorDetails = true },
+            )
+            if (errorDetails) {
+                AlertDialog(
+                    onDismissRequest = { errorDetails = false },
+                    title = { Text("${extension.name}: update failed") },
+                    text = {
+                        androidx.compose.foundation.text.selection.SelectionContainer { Text(installStep.message) }
+                    },
+                    confirmButton = { TextButton(onClick = { errorDetails = false }) { Text("Close") } },
+                )
+            }
+        }
     }
 }
 
@@ -494,7 +515,7 @@ private fun ExtensionItemActions(
         }
 
         val action = when {
-            installStep == InstallStep.Error -> MaterialSymbols.Rounded.Refresh to MR.strings.action_retry
+            installStep is InstallStep.Error -> MaterialSymbols.Rounded.Refresh to MR.strings.action_retry
             extension is Extension.Available -> MaterialSymbols.Rounded.Download to MR.strings.ext_install
             extension is Extension.Installed && extension.hasUpdate -> {
                 MaterialSymbols.Rounded.Download to MR.strings.ext_update

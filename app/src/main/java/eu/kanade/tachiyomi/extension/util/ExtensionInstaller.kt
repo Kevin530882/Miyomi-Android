@@ -16,6 +16,7 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -26,10 +27,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.data.extension.service.extensionResourceUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -68,14 +71,23 @@ class ExtensionInstaller(
         val step = MutableStateFlow<InstallStep>(InstallStep.Pending)
         activeSteps[downloadId] = step
 
-        val job = scope.launch {
-            val tmpFile = File(context.cacheDir, "extension_${extension.pkgName}.apk")
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val tmpFile = try {
+                File.createTempFile("extension_${extension.pkgName}_", ".apk", context.cacheDir)
+            } catch (e: IOException) {
+                step.value = InstallStep.Error(e.message ?: "Unable to create extension download file")
+                return@launch
+            }
             try {
                 step.value = InstallStep.Downloading
-                val request = Request.Builder().url(extension.apkUrl).build()
+                val request = Request.Builder().url(extensionResourceUrl(extension.apkUrl)).build()
                 httpClient.newCall(request).await().use { response ->
                     if (!response.isSuccessful) {
-                        throw Exception("Failed to download extension")
+                        throw IOException(
+                            "Download failed: HTTP ${response.code} at ${response.request.url.newBuilder().query(
+                                null,
+                            ).build()}",
+                        )
                     }
                     // Interruptible so cancelInstall stops the body read too
                     runInterruptible {
@@ -89,28 +101,33 @@ class ExtensionInstaller(
 
                 // The store's index names the apk, but nothing ties what's served there to the store's key
                 val packageInfo = ExtensionLoader.getArchivePackageInfo(context, tmpFile)
-                    ?.takeIf { extension.store.signingKey in ExtensionLoader.getSignatures(it).orEmpty() }
-                if (packageInfo == null) {
-                    tmpFile.delete()
-                    throw Exception("Extension isn't signed with the key of ${extension.store.name}")
+                    ?: throw IOException("Downloaded file is not a valid extension APK")
+                check(packageInfo.packageName == extension.pkgName) { "Downloaded APK has a different package name" }
+                check(extension.store.signingKey in ExtensionLoader.getSignatures(packageInfo).orEmpty()) {
+                    "Extension isn't signed with the key of ${extension.store.name}"
                 }
 
                 ensureActive()
                 step.value = InstallStep.Installing
                 installApk(downloadId, tmpFile, packageInfo, isUpdateForPrivatelyInstalled)
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
+                if (e is CancellationException) {
+                    tmpFile.delete()
+                    throw e
+                }
                 logcat(LogPriority.INFO, e)
-                step.value = InstallStep.Error
+                tmpFile.delete()
+                step.value = InstallStep.Error(e.message ?: e.javaClass.simpleName)
             }
         }
 
         activeJobs[extension.pkgName] = job
+        job.start()
 
         return step.asStateFlow()
             .onCompletion {
-                activeJobs.remove(extension.pkgName)
-                activeSteps.remove(downloadId)
+                activeJobs.remove(extension.pkgName, job)
+                activeSteps.remove(downloadId, step)
                 job.cancel()
             }
     }
@@ -165,7 +182,7 @@ class ExtensionInstaller(
             updateInstallStep(downloadId, InstallStep.Installed)
         } catch (e: Exception) {
             logcat(LogPriority.INFO, e) { "Failed to install extension privately" }
-            updateInstallStep(downloadId, InstallStep.Error)
+            updateInstallStep(downloadId, InstallStep.Error(e.message ?: "Private installation failed"))
         }
 
         tempFile.delete()
@@ -175,6 +192,7 @@ class ExtensionInstaller(
      * Cancels extension install and remove from download manager and installer.
      */
     fun cancelInstall(pkgName: String) {
+        activeSteps[pkgName.hashCode().toLong()]?.value = InstallStep.Idle
         activeJobs.remove(pkgName)?.cancel()
         Installer.cancelInstallQueue(pkgName.hashCode().toLong())
     }

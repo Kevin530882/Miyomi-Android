@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.data.dalvik.DelegateLastClassLoaderCompat
 import mihon.data.extension.service.VideoExtensionStoreService
+import mihon.data.extension.service.extensionResourceUrl
 import mihon.domain.extension.model.ExtensionStore
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
@@ -138,7 +139,24 @@ class VideoExtensionManager(
 
     suspend fun refresh() = lock.withLock {
         val failures = mutableListOf<String>()
-        val listings = repositories.value.flatMap { repo ->
+        val refreshed = repositories.value.map { repo ->
+            service.fetch(repo.indexUrl).fold(
+                onSuccess = { store ->
+                    if (!store.signingKey.equals(repo.signingKey, ignoreCase = true)) {
+                        failures += "${repo.name}: repository signing key changed"
+                        repo
+                    } else {
+                        VideoRepository.from(store)
+                    }
+                },
+                onFailure = {
+                    failures += "${repo.name}: ${it.message}"
+                    repo
+                },
+            )
+        }.distinctBy { it.indexUrl to it.signingKey }
+        if (refreshed != repositories.value) saveRepositories(refreshed)
+        val listings = refreshed.flatMap { repo ->
             service.getExtensions(repo.toStore()).fold(
                 onSuccess = { extensions -> extensions.filter { it.libVersion in SUPPORTED_LIBS } },
                 onFailure = {
@@ -179,7 +197,7 @@ class VideoExtensionManager(
             try {
                 // A failed/oversized transfer never replaces the working extension.
                 staged.delete()
-                network.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
+                network.client.newCall(GET(extensionResourceUrl(extension.apkUrl))).awaitSuccess().use { response ->
                     require(response.body.contentLength() <= MAX_APK_SIZE) { "Extension APK is too large" }
                     response.body.byteStream().use { input ->
                         staged.outputStream().use { output ->

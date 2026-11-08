@@ -1,5 +1,7 @@
 # Miyomi project handoff
 
+**2026-11-08 update:** See [library parity, player gestures, PiP and repository fixes](docs/MIYOMI_PARITY_AND_PIP.md) for the code-45 changes and verification. The launcher-alias behavior below is historical and has been removed; this release uses a permanent dark launcher icon.
+
 Snapshot: **2026-11-07, Asia/Manila**. Workspace: `D:\Kevin\mihon`.
 
 ## Current state

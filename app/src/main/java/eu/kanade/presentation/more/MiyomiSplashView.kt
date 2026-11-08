@@ -18,7 +18,7 @@ import org.xmlpull.v1.XmlPullParser
 /** Draw the actual brand vector contours, then hold until startup has completed. */
 class MiyomiSplashView(context: Context, private val isReady: () -> Boolean) : View(context) {
     private val paths = buildList {
-        resources.getXml(R.drawable.ic_mihon_splash).use { xml ->
+        resources.getXml(R.drawable.ic_miyomi_splash).use { xml ->
             while (xml.eventType != XmlPullParser.END_DOCUMENT) {
                 if (xml.eventType == XmlPullParser.START_TAG && xml.name == "path") {
                     xml.getAttributeValue("http://schemas.android.com/apk/res/android", "pathData")?.let {

@@ -3,7 +3,6 @@ package mihon.feature.video
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,8 +10,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -43,13 +39,6 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
-import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Delete
-import mihon.icons.materialsymbols.rounded.Download
-import mihon.icons.materialsymbols.rounded.Refresh
-import mihon.icons.materialsymbols.rounded.Settings
-import mihon.icons.materialsymbols.roundedfilled.Pause
-import mihon.icons.materialsymbols.roundedfilled.PlayArrow
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
@@ -119,6 +108,8 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         }
         LaunchedEffect(titleId) { refresh() }
         var categories by remember { mutableStateOf(false) }
+        var removeFromLibrary by remember { mutableStateOf(false) }
+        var showCover by remember { mutableStateOf(false) }
         Scaffold(topBar = {
             eu.kanade.presentation.components.AppBar(title = null, navigateUp = { navigator.pop() })
         }) { padding ->
@@ -126,7 +117,11 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                 title?.let { current ->
                     item {
                         VideoInfoHeader(current, resumeVideoEpisode(episodes), library = {
+                            if (current.favorite) removeFromLibrary = true else categories = true
+                        }, editCategories = {
                             categories = true
+                        }, cover = {
+                            showCover = true
                         }, tracking = {
                             tracking =
                                 true
@@ -185,42 +180,31 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                         },
                         trailingContent = {
                             val download = downloads[episode.id]
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (download == null) {
-                                    IconButton(onClick = { downloadEpisode = episode }) {
-                                        Icon(MaterialSymbols.Rounded.Download, "Download episode")
-                                    }
-                                } else {
-                                    when (download.state) {
-                                        Download.STATE_COMPLETED -> Text(
-                                            "Offline",
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                        Download.STATE_FAILED -> IconButton(onClick = {
-                                            scope.launch { graph.videoDownloads.retry(episode.id) }
-                                        }) { Icon(MaterialSymbols.Rounded.Refresh, download.error ?: "Retry download") }
-                                        Download.STATE_REMOVING -> CircularProgressIndicator(Modifier.size(24.dp))
-                                        else -> {
-                                            Text("${download.percent}%", style = MaterialTheme.typography.labelSmall)
-                                            val paused = download.state == Download.STATE_STOPPED
-                                            IconButton(onClick = { graph.videoDownloads.pause(episode.id, !paused) }) {
-                                                val icon = if (paused) {
-                                                    MaterialSymbols.RoundedFilled.PlayArrow
-                                                } else {
-                                                    MaterialSymbols.RoundedFilled.Pause
-                                                }
-                                                Icon(icon, if (paused) "Resume download" else "Pause download")
+                            eu.kanade.presentation.manga.components.ChapterDownloadIndicator(
+                                enabled = download?.state != Download.STATE_REMOVING,
+                                downloadStateProvider = { videoChapterDownloadState(download) },
+                                downloadProgressProvider = { download?.percent ?: 0 },
+                                onClick = { action ->
+                                    when (action) {
+                                        eu.kanade.presentation.manga.components.ChapterDownloadAction.START,
+                                        eu.kanade.presentation.manga.components.ChapterDownloadAction.START_NOW,
+                                        -> {
+                                            if (download == null) {
+                                                downloadEpisode = episode
+                                            } else if (download.state == Download.STATE_FAILED) {
+                                                scope.launch { graph.videoDownloads.retry(episode.id) }
+                                            } else {
+                                                graph.videoDownloads.pause(episode.id, false)
                                             }
                                         }
+                                        eu.kanade.presentation.manga.components.ChapterDownloadAction.CANCEL,
+                                        eu.kanade.presentation.manga.components.ChapterDownloadAction.DELETE,
+                                        -> {
+                                            deleteEpisode = episode
+                                        }
                                     }
-                                    IconButton(
-                                        enabled = download.state != Download.STATE_REMOVING,
-                                        onClick = { deleteEpisode = episode },
-                                    ) {
-                                        Icon(MaterialSymbols.Rounded.Delete, "Delete download")
-                                    }
-                                }
-                            }
+                                },
+                            )
                         },
                         modifier = Modifier.clickable {
                             context.startActivity(VideoPlayerActivity.intent(context, episode.id))
@@ -231,7 +215,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         }
         if (categories) {
             title?.let { current ->
-                VideoCategoryDialog(current, { categories = false }) { updated ->
+                VideoCategoryDialog(current, { categories = false }, showRemoveAction = false) { updated ->
                     scope.launch {
                         title = graph.videoStore.save(updated)
                         categories = false
@@ -240,6 +224,30 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
             }
         }
         if (tracking) VideoTrackingDialog(titleId) { tracking = false }
+        if (removeFromLibrary) {
+            AlertDialog(
+                onDismissRequest = { removeFromLibrary = false },
+                title = { Text("Remove from library?") },
+                text = { Text(title?.title.orEmpty()) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        scope.launch {
+                            title?.let {
+                                title =
+                                    graph.videoStore.save(it.copy(favorite = false, categories = emptyList()))
+                            }
+                            removeFromLibrary = false
+                        }
+                    }) { Text("Remove") }
+                },
+                dismissButton = { TextButton(onClick = { removeFromLibrary = false }) { Text("Cancel") } },
+            )
+        }
+        if (showCover) {
+            title?.let { current ->
+                VideoCoverDialog(current, { showCover = false }) { title = it }
+            }
+        }
         downloadEpisode?.let { episode -> title?.let { VideoDownloadDialog(it, episode) { downloadEpisode = null } } }
         deleteEpisode?.let { episode ->
             AlertDialog(
@@ -292,7 +300,7 @@ private fun VideoTrackingDialog(titleId: Long, dismiss: () -> Unit) {
         LazyColumn {
             item {
                 Text("Link an anime entry to sync episode progress. Resume time stays on this device.")
-                if (services.isEmpty()) Text("Log in to a tracker under More → Settings → Tracking first.")
+                if (services.isEmpty()) Text("Log in to a tracker under More â†’ Settings â†’ Tracking first.")
                 links.forEach { link ->
                     val name = services.firstOrNull { it.id == link.trackerId }?.name ?: link.trackerId.toString()
                     val pending = if (link.dirty) " | sync pending" else ""

@@ -54,7 +54,7 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                         logcat(LogPriority.INFO) {
                             "The system installer asked for an action it didn't provide: $intent"
                         }
-                        continueQueue(InstallStep.Error)
+                        continueQueue(InstallStep.Error())
                         return
                     }
                     userAction.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -66,7 +66,7 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                         activeSession?.let { (_, sessionId) ->
                             runCatching { packageInstaller.abandonSession(sessionId) }
                         }
-                        continueQueue(InstallStep.Error)
+                        continueQueue(InstallStep.Error())
                     }
                 }
                 PackageInstaller.STATUS_FAILURE_ABORTED -> {
@@ -79,7 +79,13 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                             PackageInstaller.EXTRA_STATUS_MESSAGE,
                         )}"
                     }
-                    continueQueue(InstallStep.Error)
+                    continueQueue(
+                        InstallStep.Error(
+                            "Android installer ($status): ${intent.getStringExtra(
+                                PackageInstaller.EXTRA_STATUS_MESSAGE,
+                            ).orEmpty()}",
+                        ),
+                    )
                 }
             }
         }
@@ -129,7 +135,11 @@ class PackageInstallerInstaller(private val service: Service) : Installer(servic
                     // Already abandoned when the entry was cancelled mid-copy
                     runCatching { packageInstaller.abandonSession(sessionId) }
                 }
-                if (getActiveEntry() == entry) continueQueue(InstallStep.Error)
+                if (getActiveEntry() ==
+                    entry
+                ) {
+                    continueQueue(InstallStep.Error(e.message ?: "Android installation failed"))
+                }
             }
         }
     }

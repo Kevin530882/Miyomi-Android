@@ -73,7 +73,7 @@ class ShizukuInstaller(private val service: Service) : Installer(service) {
                 continueQueue(InstallStep.Installed)
             } else {
                 logcat(LogPriority.INFO) { "Shizuku failed to install $packageName ($status): $message" }
-                continueQueue(InstallStep.Error)
+                continueQueue(InstallStep.Error("Shizuku installer ($status): ${message.orEmpty()}"))
             }
         }
     }
@@ -126,7 +126,7 @@ class ShizukuInstaller(private val service: Service) : Installer(service) {
                 service.contentResolver.delete(entry.uri, null, null)
             } catch (e: Exception) {
                 logcat(LogPriority.INFO, e) { "Failed to install extension ${entry.downloadId} ${entry.uri}" }
-                continueQueue(InstallStep.Error)
+                continueQueue(InstallStep.Error(e.message ?: "Shizuku installation failed"))
             }
         }
     }

@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.res.Configuration
 import android.os.Build
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
@@ -46,7 +45,6 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.util.system.DeviceUtil
-import eu.kanade.tachiyomi.util.system.LauncherIconManager
 import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.system.cancelNotification
@@ -78,7 +76,6 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import java.security.Security
 import kotlin.concurrent.thread
-import mihon.icons.materialsymbols.R as MaterialSymbolsR
 
 class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory, GraphProvider<AppGraph> {
 
@@ -158,7 +155,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                     ) {
                         setContentTitle(stringResource(MR.strings.pref_incognito_mode))
                         setContentText(stringResource(MR.strings.notification_incognito_text))
-                        setSmallIcon(MaterialSymbolsR.drawable.rounded_eyeglasses_2)
+                        setSmallIcon(R.drawable.ic_miyomi_notification)
                         setOngoing(true)
 
                         val pendingIntent = PendingIntent.getBroadcast(
@@ -202,21 +199,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         }
 
         initializeMigrator()
-
-        if (isMainProcess()) {
-            uiPreferences.themeMode.changes()
-                .onEach { LauncherIconManager.update(this, it) }
-                .launchIn(scope)
-        }
     }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // Follow system day/night changes when the app preference is SYSTEM.
-        if (isMainProcess()) LauncherIconManager.update(this, uiPreferences.themeMode.get())
-    }
-
-    private fun isMainProcess() = Build.VERSION.SDK_INT < Build.VERSION_CODES.P || getProcessName() == packageName
 
     private fun initializeMigrator() {
         val preference = preferenceStore.getInt(Preference.appStateKey("last_version_code"), 0)
@@ -278,8 +261,6 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
     override fun onStart(owner: LifecycleOwner) {
         SecureActivityDelegate.onApplicationStart(this)
-        // Retry launcher failures and reconcile settings restored while the app was stopped.
-        if (isMainProcess()) LauncherIconManager.update(this, uiPreferences.themeMode.get())
     }
 
     override fun onStop(owner: LifecycleOwner) {

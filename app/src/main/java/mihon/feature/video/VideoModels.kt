@@ -51,6 +51,7 @@ data class VideoTitle(
     val memo: JsonObject = JsonObject(emptyMap()),
     val catalogCover: String? = null,
     val categories: List<String> = emptyList(),
+    val customCoverVersion: Long = 0,
 ) {
     // Legacy detail parsers return metadata only; url/title may be uninitialized.
     // The catalogue URL remains the identity used for episode requests and saved progress.

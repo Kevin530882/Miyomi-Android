@@ -26,6 +26,7 @@ import mihon.core.metro.metroGraph
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.i18n.R
 import kotlin.time.Duration.Companion.seconds
+import eu.kanade.tachiyomi.R as AppR
 
 /**
  * This worker owns the lifecycle of the downloader: it starts the downloader and stops it when the
@@ -46,7 +47,7 @@ class DownloadWorker(context: Context, workerParams: WorkerParameters) : Corouti
     override suspend fun getForegroundInfo(): ForegroundInfo {
         val notification = applicationContext.notificationBuilder(Notifications.CHANNEL_DOWNLOADER_PROGRESS) {
             setContentTitle(applicationContext.getString(R.string.download_notifier_downloader_title))
-            setSmallIcon(android.R.drawable.stat_sys_download)
+            setSmallIcon(AppR.drawable.ic_miyomi_notification)
         }.build()
         return ForegroundInfo(
             Notifications.ID_DOWNLOAD_CHAPTER_PROGRESS,

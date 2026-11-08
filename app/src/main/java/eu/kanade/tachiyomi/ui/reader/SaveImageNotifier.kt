@@ -62,7 +62,7 @@ class SaveImageNotifier(private val context: Context) {
         with(notificationBuilder) {
             setContentTitle(context.stringResource(MR.strings.download_notifier_title_error))
             setContentText(error ?: context.stringResource(MR.strings.unknown_error))
-            setSmallIcon(android.R.drawable.ic_menu_report_image)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
         }
         updateNotification()
     }
@@ -70,7 +70,7 @@ class SaveImageNotifier(private val context: Context) {
     private fun showCompleteNotification(uri: Uri, image: Bitmap?) {
         with(notificationBuilder) {
             setContentTitle(context.stringResource(MR.strings.picture_saved))
-            setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_photo)
+            setSmallIcon(R.drawable.ic_miyomi_notification)
             image?.let { setStyle(NotificationCompat.BigPictureStyle().bigPicture(it)) }
             setLargeIcon(image)
             setAutoCancel(true)

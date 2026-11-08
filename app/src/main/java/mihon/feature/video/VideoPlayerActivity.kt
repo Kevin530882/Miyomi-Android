@@ -1,10 +1,15 @@
 package mihon.feature.video
 
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
@@ -88,6 +93,7 @@ class VideoPlayerActivity : BaseActivity() {
     private var resumePosition = 0L
     private var fullscreen by mutableStateOf(false)
     private var playerView: PlayerView? = null
+    private var inPictureInPicture by mutableStateOf(false)
 
     init {
         registerSecureActivity(this)
@@ -108,8 +114,14 @@ class VideoPlayerActivity : BaseActivity() {
             androidx.compose.material3.Surface(color = Color.Black, contentColor = Color.White) {
                 Box(Modifier.fillMaxSize()) {
                     AndroidView(
-                        modifier = Modifier.fillMaxSize().windowInsetsPadding(
-                            WindowInsets.displayCutout.union(WindowInsets.navigationBars),
+                        modifier = Modifier.fillMaxSize().then(
+                            if (inPictureInPicture) {
+                                Modifier
+                            } else {
+                                Modifier.windowInsetsPadding(
+                                    WindowInsets.displayCutout.union(WindowInsets.navigationBars),
+                                )
+                            },
                         ),
                         factory = {
                             (
@@ -137,6 +149,8 @@ class VideoPlayerActivity : BaseActivity() {
                         },
                         update = {
                             it.player = player
+                            it.useController = !inPictureInPicture
+                            if (inPictureInPicture) it.hideController()
                             it.setFullscreenButtonState(fullscreen)
                             it.findViewById<TextView>(R.id.video_player_title).text = title?.title.orEmpty()
                             it.findViewById<TextView>(R.id.video_player_episode).text = listOfNotNull(
@@ -178,7 +192,7 @@ class VideoPlayerActivity : BaseActivity() {
                         }
                     }
                 }
-                if (chooseStream) {
+                if (chooseStream && !inPictureInPicture) {
                     AlertDialog(
                         onDismissRequest = { chooseStream = false },
                         title = { Text("Choose stream") },
@@ -233,6 +247,7 @@ class VideoPlayerActivity : BaseActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (isInPictureInPictureMode) return
         fullscreen = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         playerView?.setFullscreenButtonState(fullscreen)
         hideSystemBars()
@@ -245,8 +260,61 @@ class VideoPlayerActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
-        streams = emptyList()
-        startPlayback()
+        if (player == null) {
+            streams = emptyList()
+            startPlayback()
+        }
+    }
+
+    private fun canEnterPictureInPicture(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) && !isFinishing &&
+            error == null && player?.let {
+                it.playWhenReady && it.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING)
+            } == true
+
+    private fun pictureInPictureParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+        val size = player?.videoSize
+        val ratio = if (size != null && size.height > 0) {
+            (size.width * size.pixelWidthHeightRatio / size.height).coerceIn(1f / 2.39f, 2.39f)
+        } else {
+            16f / 9f
+        }
+        // Rounding must keep very tall videos inside Android's minimum PiP aspect ratio.
+        builder.setAspectRatio(Rational((ratio * 1000).toInt().coerceIn(419, 2390), 1000))
+        val bounds = Rect()
+        (playerView?.videoSurfaceView ?: playerView)?.takeIf { it.getGlobalVisibleRect(bounds) }
+            ?.let { builder.setSourceRectHint(bounds) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(canEnterPictureInPicture())
+        return builder.build()
+    }
+
+    private fun updatePictureInPictureParams() {
+        if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            setPictureInPictureParams(pictureInPictureParams())
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ handles gesture navigation with the auto-enter params; older versions enter here.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && canEnterPictureInPicture()) {
+            enterPictureInPictureMode(pictureInPictureParams())
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPictureInPicture = isInPictureInPictureMode
+        (playerView as? DoubleTapPlayerView)?.resetGesture()
+        playerView?.apply {
+            useController = !isInPictureInPictureMode
+            if (isInPictureInPictureMode) hideController() else showController()
+        }
+        if (!isInPictureInPictureMode) {
+            fullscreen = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+            hideSystemBars()
+        }
     }
 
     private fun startPlayback() {
@@ -363,6 +431,7 @@ class VideoPlayerActivity : BaseActivity() {
                                 }
                             }
                             override fun onPlaybackStateChanged(state: Int) {
+                                updatePictureInPictureParams()
                                 if (state == Player.STATE_ENDED) {
                                     persist(sync = true)
                                     lifecycleScope.launch {
@@ -376,12 +445,16 @@ class VideoPlayerActivity : BaseActivity() {
                                 }
                             }
                             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                updatePictureInPictureParams()
                                 persist(sync = false)
                                 if (isPlaying) {
                                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                                 } else {
                                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                                 }
+                            }
+                            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                                updatePictureInPictureParams()
                             }
                         })
                         setMediaSource(
@@ -391,6 +464,7 @@ class VideoPlayerActivity : BaseActivity() {
                         prepare()
                         playWhenReady = true
                     }
+                updatePictureInPictureParams()
                 sampleJob = lifecycleScope.launch {
                     while (true) {
                         delay(5000)

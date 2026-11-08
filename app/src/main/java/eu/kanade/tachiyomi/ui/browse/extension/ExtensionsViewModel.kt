@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
@@ -200,12 +199,22 @@ class ExtensionsViewModel(
         currentDownloads.update { it - extension.pkgName }
     }
 
-    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: Extension) =
-        this
-            .onEach { installStep -> addDownloadState(extension, installStep) }
-            .takeWhile { installStep -> installStep != InstallStep.Installed }
-            .onCompletion { removeDownloadState(extension) }
-            .collect()
+    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: Extension) {
+        var lastStep: InstallStep? = null
+        try {
+            onEach { step ->
+                lastStep = step
+                addDownloadState(extension, step)
+            }.takeWhile { !it.isCompleted() }.collect()
+        } finally {
+            // Keep the reason visible until retry. An older attempt must not clear a newer attempt's state.
+            if (lastStep !is InstallStep.Error) {
+                currentDownloads.update { current ->
+                    if (current[extension.pkgName] == lastStep) current - extension.pkgName else current
+                }
+            }
+        }
+    }
 
     fun uninstallExtension(extension: Extension.Installed) {
         extensionManager.uninstallExtension(extension)
