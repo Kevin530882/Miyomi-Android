@@ -27,7 +27,7 @@ class VideoLibraryTest {
         title = "Saved series",
         cover = "https://example.org/cover.jpg",
         favorite = true,
-        kind = VideoKind.TV,
+        kind = VideoKind.MOVIE,
     )
 
     init {
@@ -74,7 +74,7 @@ class VideoLibraryTest {
             store.save(
                 match {
                     it.id == 42L && it.url == "/series" && it.title == "Saved series" &&
-                        it.favorite && it.kind == VideoKind.TV && it.cover == title.cover &&
+                        it.favorite && it.kind == VideoKind.MOVIE && it.cover == title.cover &&
                         it.description == "Updated description" && it.initialized
                 },
             )

@@ -4,6 +4,20 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
 class VideoOrderingTest {
+    @Test
+    fun `episode navigation follows chronology across season boundaries and stops at the ends`() {
+        val first = episode("S01E02").copy(id = 90)
+        val second = episode("S01E05", watched = true).copy(id = 4)
+        val third = episode("S02E01").copy(id = 17)
+        val queue = listOf(third, first, second)
+        adjacentVideoEpisode(queue, first.id, 1) shouldBe second
+        adjacentVideoEpisode(queue, second.id, 1) shouldBe third
+        adjacentVideoEpisode(queue, third.id, -1) shouldBe second
+        adjacentVideoEpisode(queue, first.id, -1) shouldBe null
+        adjacentVideoEpisode(queue, third.id, 1) shouldBe null
+        adjacentVideoEpisode(queue, -1, 1) shouldBe null
+    }
+
     private fun episode(name: String, watched: Boolean = false) = VideoEpisode(
         titleId = 1,
         url = name,

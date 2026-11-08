@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 
 class VideoCatalogPagerTest {
+    @Test
+    fun `homepage requests fifteen titles while infinite grid batches keep every overflow item`() = runTest {
+        val home = VideoCatalogPager(pageSize = 15) { page ->
+            AnimesPage(((page - 1) * 8 + 1..page * 8).map(::anime), page < 3)
+        }
+        home.page(1).animes.map { it.url } shouldBe (1..15).map { "/$it" }
+        val grid = VideoCatalogPager(pageSize = 30) { page ->
+            AnimesPage(((page - 1) * 20 + 1..minOf(page * 20, 75)).map(::anime), page < 4)
+        }
+        val results = (1..3).flatMap { grid.page(it).animes }.map { it.url }
+        results shouldBe (1..75).map { "/$it" }
+        grid.page(3).hasNextPage shouldBe false
+    }
+
     private fun anime(number: Int) = SAnime.create().apply {
         url = "/$number"
         title = "Title $number"

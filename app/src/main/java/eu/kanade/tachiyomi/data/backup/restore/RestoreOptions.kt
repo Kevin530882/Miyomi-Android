@@ -10,6 +10,7 @@ data class RestoreOptions(
     val extensionStores: Boolean = true,
     val sourceSettings: Boolean = true,
     val videos: Boolean = true,
+    val installedExtensions: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -19,12 +20,20 @@ data class RestoreOptions(
         extensionStores,
         sourceSettings,
         videos,
+        installedExtensions,
     )
 
-    fun canRestore() = videos || libraryEntries || categories || appSettings || extensionStores || sourceSettings
+    fun canRestore() =
+        installedExtensions || videos || libraryEntries || categories || appSettings || extensionStores ||
+            sourceSettings
 
     companion object {
         val options = listOf(
+            Entry(
+                label = MR.strings.backup_installed_extensions,
+                getter = RestoreOptions::installedExtensions,
+                setter = { options, enabled -> options.copy(installedExtensions = enabled) },
+            ),
             Entry(label = MR.strings.label_videos, getter = RestoreOptions::videos, setter = { options, enabled ->
                 options.copy(videos = enabled)
             }),
@@ -62,6 +71,7 @@ data class RestoreOptions(
             extensionStores = array[3],
             sourceSettings = array[4],
             videos = array.getOrElse(5) { true },
+            installedExtensions = array.getOrElse(6) { true },
         )
     }
 

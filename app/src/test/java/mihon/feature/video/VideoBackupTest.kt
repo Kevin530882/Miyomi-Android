@@ -81,7 +81,7 @@ class VideoBackupTest {
         json.decodeFromString<VideoTitle>(
             """{"sourceId":7,"url":"/movie","title":"Movie","kind":"MOVIE","favorite":true}""",
         ).libraryCategories() shouldBe
-            listOf("Movies")
+            listOf("Movie/Series")
     }
 
     @Test

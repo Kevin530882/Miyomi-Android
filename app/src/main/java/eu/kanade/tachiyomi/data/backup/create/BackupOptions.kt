@@ -15,6 +15,7 @@ data class BackupOptions(
     val sourceSettings: Boolean = true,
     val privateSettings: Boolean = false,
     val videos: Boolean = true,
+    val installedExtensions: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -29,9 +30,12 @@ data class BackupOptions(
         sourceSettings,
         privateSettings,
         videos,
+        installedExtensions,
     )
 
-    fun canCreate() = videos || libraryEntries || categories || appSettings || extensionStores || sourceSettings
+    fun canCreate() =
+        installedExtensions || videos || libraryEntries || categories || appSettings || extensionStores ||
+            sourceSettings
 
     companion object {
         val libraryOptions = listOf(
@@ -76,6 +80,11 @@ data class BackupOptions(
 
         val settingsOptions = listOf(
             Entry(
+                label = MR.strings.backup_installed_extensions,
+                getter = BackupOptions::installedExtensions,
+                setter = { options, enabled -> options.copy(installedExtensions = enabled) },
+            ),
+            Entry(
                 label = MR.strings.app_settings,
                 getter = BackupOptions::appSettings,
                 setter = { options, enabled -> options.copy(appSettings = enabled) },
@@ -110,6 +119,7 @@ data class BackupOptions(
             sourceSettings = array[8],
             privateSettings = array[9],
             videos = array.getOrElse(10) { true },
+            installedExtensions = array.getOrElse(11) { true },
         )
     }
 

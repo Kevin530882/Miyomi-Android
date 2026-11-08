@@ -237,6 +237,32 @@ class VideoExtensionManager(
         }
     }
 
+    /** Restore locally without fetching a repository or granting any new publisher trust. */
+    suspend fun restoreApk(apk: File, expectedPackage: String) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val pkg = archive(apk) ?: error("Invalid video extension APK")
+            require(isVideo(pkg) && pkg.packageName == expectedPackage) { "Not the expected video extension" }
+            require(libVersion(pkg) in SUPPORTED_LIBS) { "Unsupported Aniyomi extension API" }
+            require(signatures(pkg).isNotEmpty()) { "Video extension is not signed" }
+            val target = File(directory, "${pkg.packageName}.ext")
+            val previous = target.takeIf { it.isFile }?.let(::archive)
+            if (previous != null) {
+                require(PackageInfoCompat.getLongVersionCode(pkg) >= PackageInfoCompat.getLongVersionCode(previous)) {
+                    "Extension downgrades are not allowed"
+                }
+                require(signatures(pkg).containsAll(signatures(previous))) { "Extension signing key changed" }
+            }
+            val staged = File(directory, "restore.part")
+            try {
+                apk.copyTo(staged, overwrite = true)
+                check(staged.setReadOnly()) { "Cannot make extension read-only" }
+                check(staged.renameTo(target)) { "Cannot restore video extension" }
+            } finally {
+                staged.delete()
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun archive(
         file: File,

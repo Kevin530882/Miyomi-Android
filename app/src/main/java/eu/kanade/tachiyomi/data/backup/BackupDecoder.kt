@@ -12,9 +12,11 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import okio.BufferedSource
 import okio.buffer
 import okio.gzip
+import okio.sink
 import okio.source
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
+import java.io.File
 import java.io.IOException
 
 @Inject
@@ -33,7 +35,7 @@ class BackupDecoder(
                     reader.skipEntry()
                     entryCount++
                 }
-                Metadata(entryCount, reader.readMetadata())
+                Metadata(entryCount, reader.readMetadata(), reader.extensionCount)
             }
         }
     }
@@ -49,7 +51,7 @@ class BackupDecoder(
                 onEntry(orInvalid { reader.readEntry(entry) })
                 entryCount++
             }
-            Metadata(entryCount, orInvalid { reader.readMetadata() })
+            Metadata(entryCount, orInvalid { reader.readMetadata() }, reader.extensionCount)
         }
     }
 
@@ -60,6 +62,21 @@ class BackupDecoder(
         read(uri) { reader ->
             while (orInvalid { reader.nextEntry() }) {
                 emit(orInvalid { reader.readEntry() })
+            }
+        }
+    }
+
+    /** Each temporary APK exists only for the duration of its collector call. */
+    fun decodeExtensionApks(uri: Uri): Flow<File> = flow {
+        read(uri) { reader ->
+            while (orInvalid { reader.nextExtension() }) {
+                val apk = File.createTempFile("restore-extension-", ".apk", context.cacheDir)
+                try {
+                    apk.sink().buffer().use { sink -> orInvalid { reader.readExtensionTo(sink) } }
+                    emit(apk)
+                } finally {
+                    apk.delete()
+                }
             }
         }
     }
@@ -96,6 +113,7 @@ class BackupDecoder(
     data class Metadata(
         val entryCount: Int,
         val backup: Backup,
+        val extensionCount: Int = 0,
     )
 
     companion object {

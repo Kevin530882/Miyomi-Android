@@ -11,14 +11,14 @@ internal data class VideoCatalogPage(
 )
 
 /** Repage extension batches without discarding results or assuming the provider's batch size. */
-internal class VideoCatalogPager(private val fetch: suspend (Int) -> AnimesPage) {
+internal class VideoCatalogPager(private val pageSize: Int = 10, private val fetch: suspend (Int) -> AnimesPage) {
     private val animes = linkedMapOf<String, SAnime>()
     private var nextSourcePage = 1
     private var hasMore = true
 
     suspend fun page(number: Int): VideoCatalogPage {
         require(number > 0)
-        val end = number * PAGE_SIZE
+        val end = number * pageSize
         // One extra result determines whether Next is available, including at an exact page boundary.
         while (animes.size <= end && hasMore) {
             val batch = fetch(nextSourcePage)
@@ -29,14 +29,10 @@ internal class VideoCatalogPager(private val fetch: suspend (Int) -> AnimesPage)
         }
         val knownCount = animes.size + if (hasMore) 1 else 0
         return VideoCatalogPage(
-            animes = animes.values.drop((number - 1) * PAGE_SIZE).take(PAGE_SIZE),
-            totalPages = ((knownCount + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1),
+            animes = animes.values.drop((number - 1) * pageSize).take(pageSize),
+            totalPages = ((knownCount + pageSize - 1) / pageSize).coerceAtLeast(1),
             totalIsExact = !hasMore,
             hasNextPage = animes.size > end || hasMore,
         )
-    }
-
-    private companion object {
-        const val PAGE_SIZE = 10
     }
 }

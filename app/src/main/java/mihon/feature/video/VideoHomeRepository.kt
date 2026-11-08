@@ -39,6 +39,7 @@ data class VideoHomeRail(
 
 data class VideoHomeFeed(
     val rails: List<VideoHomeRail> = emptyList(),
+    val seeAll: List<VideoTitle> = emptyList(),
     val loading: Boolean = false,
     val errors: List<String> = emptyList(),
     val fetchedAt: Long? = null,
@@ -180,7 +181,17 @@ class VideoHomeRepository(
                         } else {
                             fetched.rails
                         }
-                        cache[choice.key] = fetched.copy(rails = rails, fetchedAt = nowMillis())
+                        cache[choice.key] = fetched.copy(
+                            rails = rails,
+                            seeAll = if (fetched.seeAll.isEmpty() &&
+                                fetched.errors.isNotEmpty()
+                            ) {
+                                previous.seeAll
+                            } else {
+                                fetched.seeAll
+                            },
+                            fetchedAt = nowMillis(),
+                        )
                         evict()
                         publish()
                     }
@@ -207,7 +218,12 @@ class VideoHomeRepository(
     }
 
     private suspend fun fetch(source: AnimeSource): VideoHomeFeed = coroutineScope {
-        val popular = async { listing { source.getPopularAnime(1) } }
+        val popular = async {
+            listing {
+                val page = VideoCatalogPager(pageSize = 15) { source.getPopularAnime(it) }.page(1)
+                AnimesPage(page.animes, page.hasNextPage)
+            }
+        }
         val latest = if (source.supportsLatest) async { listing { source.getLatestUpdates(1) } } else null
         val popularResult = popular.await()
         val latestResult = latest?.await()
@@ -226,6 +242,7 @@ class VideoHomeRepository(
         }
         VideoHomeFeed(
             rails = rails + genres,
+            seeAll = popularResult.getOrNull()?.let { titles(source.id, it).take(15) }.orEmpty(),
             errors = listOfNotNull(
                 popularResult.exceptionOrNull()?.let { "Popular: ${it.message}" },
                 latestResult?.exceptionOrNull()?.let { "Recently added: ${it.message}" },

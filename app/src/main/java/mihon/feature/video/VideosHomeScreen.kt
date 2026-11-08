@@ -37,7 +37,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,9 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,18 +59,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.automirroredrounded.ArrowForward
 import mihon.icons.materialsymbols.rounded.Refresh
 import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
@@ -129,8 +121,10 @@ fun VideosHomeScreen() {
             }
         }
     }
+    LaunchedEffect(state.initializing, state.feed.loading) {
+        if (!state.initializing && !state.feed.loading) (context as? MainActivity)?.ready = true
+    }
     LaunchedEffect(Unit) {
-        (context as? MainActivity)?.ready = true
         graph.videoHome.activate()
         VideoLibraryUpdateWorker.schedule(context)
     }
@@ -239,18 +233,60 @@ fun VideosHomeScreen() {
                             )
                         }
                     }
-                    library.filter { it.sourceId == state.selected?.id }.takeIf { it.isNotEmpty() }?.let { saved ->
-                        item(key = "my-list") {
-                            VideoRail(stringResource(R.string.video_home_my_list), saved) { open(it, false) }
-                        }
+                    item(key = "my-list") {
+                        VideoRail(
+                            "My Library",
+                            library.filter { it.sourceId == state.selected?.id },
+                            seeAll = { navigator.push(VideoLibraryScreen) },
+                        ) { open(it, false) }
                     }
-                    items(state.feed.rails, key = { it.key }) { rail ->
-                        val title = when (rail.kind) {
-                            VideoHomeRailKind.POPULAR -> stringResource(R.string.video_home_popular)
-                            VideoHomeRailKind.LATEST -> stringResource(R.string.video_home_recently_added)
-                            VideoHomeRailKind.GENRE -> rail.genre.orEmpty()
+                    state.feed.rails.forEach { rail ->
+                        item(key = rail.key) {
+                            val title = when (rail.kind) {
+                                VideoHomeRailKind.POPULAR -> stringResource(R.string.video_home_popular)
+                                VideoHomeRailKind.LATEST -> stringResource(R.string.video_home_recently_added)
+                                VideoHomeRailKind.GENRE -> rail.genre.orEmpty()
+                            }
+                            VideoRail(title, rail.titles, seeAll = {
+                                state.selected?.let {
+                                    navigator.push(
+                                        VideoSourceScreen(
+                                            it.id,
+                                            startWithLatest = rail.kind == VideoHomeRailKind.LATEST,
+                                            categoryLabel = title,
+                                            genre = rail.genre,
+                                        ),
+                                    )
+                                }
+                            }) { open(it, false) }
                         }
-                        VideoRail(title, rail.titles) { open(it, false) }
+                        if (rail.kind == VideoHomeRailKind.LATEST ||
+                            (
+                                rail.kind == VideoHomeRailKind.POPULAR &&
+                                    state.feed.rails.none { it.kind == VideoHomeRailKind.LATEST }
+                                )
+                        ) {
+                            item(key = "see-all") {
+                                Column(
+                                    Modifier.padding(horizontal = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    VideoSectionHeading("See All") {
+                                        state.selected?.let {
+                                            navigator.push(VideoSourceScreen(it.id, categoryLabel = "See All"))
+                                        }
+                                    }
+                                    state.feed.seeAll.chunked(3).forEach { row ->
+                                        Row(Modifier.fillMaxWidth()) {
+                                            row.forEach { title ->
+                                                VideoGridItem(title, Modifier.weight(1f)) { open(title, false) }
+                                            }
+                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -381,20 +417,30 @@ private fun FeaturedVideo(
 }
 
 @Composable
-private fun VideoRail(label: String, titles: List<VideoTitle>, open: (VideoTitle) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun VideoSectionHeading(label: String, seeAll: () -> Unit) {
+    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             label,
-            Modifier.padding(horizontal = 20.dp),
+            Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        IconButton(onClick = seeAll) { Icon(MaterialSymbols.AutoMirroredRounded.ArrowForward, "See all $label") }
+    }
+}
+
+@Composable
+private fun VideoRail(label: String, titles: List<VideoTitle>, seeAll: () -> Unit, open: (VideoTitle) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        VideoSectionHeading(label, seeAll)
         LazyRow(
             state = rememberLazyListState(),
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(titles, key = { "${it.sourceId}:${it.url}" }) { title ->
+            items(titles.take(10), key = { "${it.sourceId}:${it.url}" }) { title ->
                 Box(
                     Modifier.width(
                         138.dp,

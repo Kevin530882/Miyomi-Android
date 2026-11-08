@@ -54,6 +54,7 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import eu.kanade.presentation.library.components.CoverTextOverlay
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import mihon.app.di.appGraph
@@ -91,15 +92,27 @@ internal fun VideoArtwork(title: VideoTitle, hero: Boolean = false, modifier: Mo
 }
 
 @Composable
+internal fun VideoGridItem(title: VideoTitle, modifier: Modifier = Modifier, open: () -> Unit) {
+    Box(modifier.clip(MaterialTheme.shapes.small).clickable(onClick = open).padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(4.dp))) {
+            VideoArtwork(title, modifier = Modifier.fillMaxSize())
+            CoverTextOverlay(title = title.title)
+        }
+    }
+}
+
+@Composable
 internal fun VideoCategoryDialog(title: VideoTitle, dismiss: () -> Unit, save: (VideoTitle) -> Unit) {
-    var selected by remember(title.id) { mutableStateOf(title.libraryCategories().toSet()) }
+    var selected by remember(title.id) {
+        mutableStateOf(if (title.favorite) title.libraryCategories().toSet() else emptySet())
+    }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Library categories") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Select categories. Clear every category to remove this title from your library.",
+                    "Select categories, or leave unchecked to save in Default.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 videoCategories.forEach { category ->
@@ -118,16 +131,25 @@ internal fun VideoCategoryDialog(title: VideoTitle, dismiss: () -> Unit, save: (
                 }
             }
         },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Close") } },
+        dismissButton = {
+            Row {
+                if (title.favorite) {
+                    TextButton(onClick = {
+                        save(title.copy(favorite = false, categories = emptyList()))
+                    }) { Text("Remove from library") }
+                }
+                TextButton(onClick = dismiss) { Text("Cancel") }
+            }
+        },
         confirmButton = {
             TextButton(onClick = {
                 save(
                     title.copy(
-                        favorite = selected.isNotEmpty(),
+                        favorite = true,
                         categories = videoCategories.filter {
                             it in
                                 selected
-                        },
+                        }.ifEmpty { listOf("Default") },
                     ),
                 )
             }) { Text("OK") }

@@ -4,13 +4,30 @@ import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonObject
 
 internal const val DIRECT_VIDEO_SOURCE = -1L
 
-@Serializable
-enum class VideoKind { ANIME, MOVIE, TV }
+@Serializable(with = VideoKindSerializer::class)
+enum class VideoKind { DEFAULT, ANIME, MOVIE, ADULT }
+
+/** Accept old libraries/backups while writing only the current four classifications. */
+object VideoKindSerializer : KSerializer<VideoKind> {
+    override val descriptor = PrimitiveSerialDescriptor("VideoKind", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: VideoKind) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): VideoKind = when (decoder.decodeString()) {
+        "ANIME" -> VideoKind.ANIME
+        "MOVIE", "TV" -> VideoKind.MOVIE
+        "ADULT" -> VideoKind.ADULT
+        else -> VideoKind.DEFAULT
+    }
+}
 
 @Serializable
 data class VideoTitle(
@@ -20,7 +37,7 @@ data class VideoTitle(
     val title: String,
     val cover: String? = null,
     val description: String? = null,
-    val kind: VideoKind = VideoKind.ANIME,
+    val kind: VideoKind = VideoKind.DEFAULT,
     val favorite: Boolean = false,
     val status: Int = 0,
     val initialized: Boolean = false,
@@ -147,14 +164,20 @@ data class VideoTracking(
 
 data class VideoUpdate(val title: VideoTitle, val episode: VideoEpisode)
 
-internal val videoCategories = listOf("Anime", "Movies", "TV", "18+")
+internal val videoCategories = listOf("Default", "Anime", "Movie/Series", "18+")
 
-internal fun VideoTitle.libraryCategories(): List<String> = categories.ifEmpty {
+internal fun VideoTitle.libraryCategories(): List<String> = categories.map {
+    when (it) {
+        "Movies", "TV" -> "Movie/Series"
+        else -> it
+    }
+}.filter { it in videoCategories }.distinct().ifEmpty {
     listOf(
         when (kind) {
+            VideoKind.DEFAULT -> "Default"
             VideoKind.ANIME -> "Anime"
-            VideoKind.MOVIE -> "Movies"
-            VideoKind.TV -> "TV"
+            VideoKind.MOVIE -> "Movie/Series"
+            VideoKind.ADULT -> "18+"
         },
     )
 }
@@ -187,4 +210,10 @@ internal fun resumeVideoEpisode(episodes: List<VideoEpisode>): VideoEpisode? {
     val ordered = orderedVideoEpisodes(episodes)
     return ordered.firstOrNull { !it.watched && it.position > 0 }
         ?: ordered.firstOrNull { !it.watched } ?: ordered.firstOrNull()
+}
+
+internal fun adjacentVideoEpisode(episodes: List<VideoEpisode>, currentId: Long, direction: Int): VideoEpisode? {
+    val ordered = orderedVideoEpisodes(episodes)
+    val index = ordered.indexOfFirst { it.id == currentId }
+    return if (index < 0) null else ordered.getOrNull(index + direction)
 }

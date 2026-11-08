@@ -8,6 +8,8 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import okio.Buffer
 import okio.BufferedSink
 import okio.BufferedSource
+import okio.source
+import java.io.File
 import java.io.IOException
 
 /**
@@ -25,6 +27,16 @@ class BackupWriter(
         sink.writeVarint(ENTRY_TAG)
         sink.writeVarint(bytes.size.toLong())
         sink.write(bytes)
+        isEmpty = false
+    }
+
+    fun writeExtension(apk: File) {
+        val length = apk.length()
+        require(length in 1..MAX_EXTENSION_APK_BYTES) { "Invalid extension APK size" }
+        sink.writeVarint(EXTENSION_TAG)
+        sink.writeVarint(length)
+        val written = apk.source().use { sink.writeAll(it) }
+        check(written == length) { "Extension APK changed during backup" }
         isEmpty = false
     }
 
@@ -50,23 +62,45 @@ class BackupReader(
 ) {
     private val metadata = Buffer()
     private var entryLength = NO_ENTRY
+    private var entryTag = ENTRY_TAG
+    var extensionCount = 0
+        private set
 
     /**
      * Moves to the next entry, which [readEntry] or [skipEntry] then consumes.
      *
      * @return false once the input is exhausted.
      */
-    fun nextEntry(): Boolean {
+    fun nextEntry(): Boolean = nextMessage(ENTRY_TAG)
+
+    fun nextExtension(): Boolean = nextMessage(EXTENSION_TAG)
+
+    private fun nextMessage(wantedTag: Long): Boolean {
         check(entryLength == NO_ENTRY)
         while (!source.exhausted()) {
             val tag = source.readVarint()
             val fieldNumber = tag ushr 3
             val wireType = (tag and 0x7).toInt()
             if (fieldNumber == 0L) throw IOException("Invalid field number 0")
+            if (tag == EXTENSION_TAG) extensionCount++
 
-            if (tag == ENTRY_TAG) {
+            if (tag == wantedTag) {
                 entryLength = source.readLength()
+                entryTag = tag
+                if (tag == EXTENSION_TAG && entryLength > MAX_EXTENSION_APK_BYTES) {
+                    throw IOException("Extension APK is too large")
+                }
                 return true
+            }
+
+            // Never accumulate binary APKs in metadata, or manga entries when reading APKs.
+            if (tag == ENTRY_TAG || tag == EXTENSION_TAG) {
+                val length = source.readLength()
+                if (tag == EXTENSION_TAG && length > MAX_EXTENSION_APK_BYTES) {
+                    throw IOException("Extension APK is too large")
+                }
+                source.skip(length)
+                continue
             }
 
             metadata.writeVarint(tag)
@@ -91,12 +125,18 @@ class BackupReader(
      * Decodes the entry as [deserializer], which can declare only the fields it needs so the rest are skipped.
      */
     fun <T> readEntry(deserializer: DeserializationStrategy<T>): T {
+        check(entryTag == ENTRY_TAG)
         val bytes = source.readByteArray(takeEntryLength())
         return decode(deserializer, bytes)
     }
 
     fun skipEntry() {
         source.skip(takeEntryLength())
+    }
+
+    fun readExtensionTo(sink: BufferedSink) {
+        check(entryTag == EXTENSION_TAG)
+        sink.write(source, takeEntryLength())
     }
 
     /**
@@ -154,5 +194,7 @@ private const val WIRE_TYPE_FIXED32 = 5
 
 // Backup.backupManga is field 1, and each entry is length-delimited
 private const val ENTRY_TAG = 1L shl 3 or WIRE_TYPE_LENGTH_DELIMITED.toLong()
+private const val EXTENSION_TAG = 202L shl 3 or WIRE_TYPE_LENGTH_DELIMITED.toLong()
+internal const val MAX_EXTENSION_APK_BYTES = 100L * 1024 * 1024
 
 private const val NO_ENTRY = -1L

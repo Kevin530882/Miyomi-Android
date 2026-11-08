@@ -9,6 +9,7 @@ import dev.zacsweers.metro.AssistedInject
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.backup.BackupFileValidator
 import eu.kanade.tachiyomi.data.backup.BackupWriter
+import eu.kanade.tachiyomi.data.backup.InstalledExtensionBackup
 import eu.kanade.tachiyomi.data.backup.create.creators.CategoriesBackupCreator
 import eu.kanade.tachiyomi.data.backup.create.creators.ExtensionStoresBackupCreator
 import eu.kanade.tachiyomi.data.backup.create.creators.MangaBackupCreator
@@ -55,6 +56,7 @@ class BackupCreator(
     private val extensionStoresBackupCreator: ExtensionStoresBackupCreator,
     private val sourcesBackupCreator: SourcesBackupCreator,
     private val videoBackup: mihon.feature.video.VideoBackup,
+    private val installedExtensionBackup: InstalledExtensionBackup,
     private val backupFileValidator: BackupFileValidator,
 ) {
     @AssistedFactory
@@ -110,6 +112,11 @@ class BackupCreator(
                             backupPreferences = backupAppPreferences(options),
                             backupExtensionStores = backupExtensionStores(options),
                             backupSourcePreferences = backupSourcePreferences(options),
+                            backupInstalledExtensions = if (options.installedExtensions) {
+                                installedExtensionBackup.create(writer)
+                            } else {
+                                emptyList()
+                            },
                         ),
                     )
                     if (writer.isEmpty) {

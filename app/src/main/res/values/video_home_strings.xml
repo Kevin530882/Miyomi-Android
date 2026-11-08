@@ -33,6 +33,7 @@
     <string name="video_home_empty_catalog">This catalog is empty</string>
     <string name="video_home_try_source">Try another video source or refresh this catalog.</string>
     <string name="video_home_no_episodes">This title has no playable episodes yet. Open its details to check seasons or try another title.</string>
-    <string name="video_seek_back_feedback">−5 s</string>
-    <string name="video_seek_forward_feedback">+15 s</string>
+    <string name="video_seek_back_feedback">−10 s</string>
+    <string name="video_seek_forward_feedback">+10 s</string>
+    <string name="video_downloads">Video downloads</string>
 </resources>

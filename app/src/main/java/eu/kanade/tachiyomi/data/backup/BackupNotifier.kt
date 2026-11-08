@@ -10,7 +10,6 @@ import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.cancelNotification
-import eu.kanade.tachiyomi.util.system.miyomiNotificationBitmap
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import tachiyomi.core.common.i18n.pluralStringResource
@@ -29,7 +28,6 @@ class BackupNotifier(
     private val progressNotificationBuilder = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_PROGRESS,
     ) {
-        setLargeIcon(context.miyomiNotificationBitmap())
         setSmallIcon(R.drawable.ic_miyomi_notification)
         setAutoCancel(false)
         setOngoing(true)
@@ -39,13 +37,11 @@ class BackupNotifier(
     private val completeNotificationBuilder = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_COMPLETE,
     ) {
-        setLargeIcon(context.miyomiNotificationBitmap())
         setSmallIcon(R.drawable.ic_miyomi_notification)
         setAutoCancel(false)
     }
 
     private fun NotificationCompat.Builder.show(id: Int) {
-        setLargeIcon(context.miyomiNotificationBitmap())
         context.notify(id, build())
     }
 

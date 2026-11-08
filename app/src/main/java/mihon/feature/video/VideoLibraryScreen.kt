@@ -4,14 +4,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -48,7 +45,6 @@ import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
 import mihon.icons.materialsymbols.rounded.Refresh
-import mihon.icons.materialsymbols.rounded.Search
 import tachiyomi.presentation.core.components.material.Scaffold
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -69,7 +65,7 @@ internal fun VideoLibraryContent() {
         VideoLibraryUpdateWorker.schedule(context)
     }
     Scaffold(topBar = {
-        SearchToolbar(searchEnabled = false, searchQuery = query, onChangeSearchQuery = {
+        SearchToolbar(searchEnabled = true, searchQuery = query, onChangeSearchQuery = {
             query = it
         }, titleContent = { AppBarTitle("Video library") }, navigateUp = { navigator.pop() }, actions = {
             IconButton(enabled = !busy, onClick = {
@@ -88,7 +84,6 @@ internal fun VideoLibraryContent() {
                     }
                 }
             }) { Icon(MaterialSymbols.Rounded.Refresh, "Refresh library") }
-            IconButton(onClick = { query = "" }) { Icon(MaterialSymbols.Rounded.Search, "Search video library") }
             IconButton(onClick = {
                 openStream = true
             }) { Icon(MaterialSymbols.AutoMirroredRounded.OpenInNew, "Open stream") }

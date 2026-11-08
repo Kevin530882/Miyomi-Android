@@ -39,6 +39,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -74,8 +75,10 @@ class VideoPlayerActivity : BaseActivity() {
     private var error by mutableStateOf<String?>(null)
     private var streams by mutableStateOf<List<Video>>(emptyList())
     private var chooseStream by mutableStateOf(false)
-    private var episode: VideoEpisode? = null
-    private var title: VideoTitle? = null
+    private var episode by mutableStateOf<VideoEpisode?>(null)
+    private var title by mutableStateOf<VideoTitle?>(null)
+    private var queue by mutableStateOf<List<VideoEpisode>>(emptyList())
+    private var switchingEpisode = false
     private var loadJob: Job? = null
     private var sampleJob: Job? = null
     private var server: HttpServer? = null
@@ -98,6 +101,9 @@ class VideoPlayerActivity : BaseActivity() {
         onBackPressedDispatcher.addCallback(this) { leaveFullscreenOrFinish() }
         resumePosition = savedInstanceState?.getLong("position") ?: 0L
         selectedStream = savedInstanceState?.getInt("stream") ?: 0
+        savedInstanceState?.getLong("episode", intent.getLongExtra("episode", -1))?.let {
+            intent.putExtra("episode", it)
+        }
         setComposeContent {
             androidx.compose.material3.Surface(color = Color.Black, contentColor = Color.White) {
                 Box(Modifier.fillMaxSize()) {
@@ -114,8 +120,8 @@ class VideoPlayerActivity : BaseActivity() {
                                 playerView = this
                                 keepScreenOn = true
                                 setShowSubtitleButton(true)
-                                setShowPreviousButton(false)
-                                setShowNextButton(false)
+                                findViewById<View>(R.id.video_player_previous).setOnClickListener { moveEpisode(-1) }
+                                findViewById<View>(R.id.video_player_next).setOnClickListener { moveEpisode(1) }
                                 setFullscreenButtonClickListener { changeFullscreen(it) }
                                 findViewById<View>(R.id.video_player_back).setOnClickListener {
                                     leaveFullscreenOrFinish()
@@ -133,6 +139,21 @@ class VideoPlayerActivity : BaseActivity() {
                             it.player = player
                             it.setFullscreenButtonState(fullscreen)
                             it.findViewById<TextView>(R.id.video_player_title).text = title?.title.orEmpty()
+                            it.findViewById<TextView>(R.id.video_player_episode).text = listOfNotNull(
+                                title?.seasonNumber?.takeIf { season -> season >= 0 }?.let { season ->
+                                    "Season ${season.toInt()}"
+                                },
+                                episode?.name?.takeIf { name -> name.isNotBlank() },
+                            ).joinToString(" · ")
+                            val index = queue.indexOfFirst { item -> item.id == episode?.id }
+                            it.findViewById<View>(R.id.video_player_previous).apply {
+                                isEnabled = index > 0
+                                alpha = if (isEnabled) 1f else 0.35f
+                            }
+                            it.findViewById<View>(R.id.video_player_next).apply {
+                                isEnabled = index >= 0 && index < queue.lastIndex
+                                alpha = if (isEnabled) 1f else 0.35f
+                            }
                             it.findViewById<View>(R.id.video_player_streams).isEnabled = streams.isNotEmpty()
                             it.findViewById<View>(R.id.video_player_quality).isEnabled = player != null
                         },
@@ -232,8 +253,10 @@ class VideoPlayerActivity : BaseActivity() {
         loadJob?.cancel()
         sampleJob?.cancel()
         persist(sync = false)
+        (playerView as? DoubleTapPlayerView)?.resetGesture()
         player?.release()
         player = null
+        lastPlayingTick = 0L
         error = null
         loadJob = lifecycleScope.launch {
             try {
@@ -243,56 +266,79 @@ class VideoPlayerActivity : BaseActivity() {
                 episode = current
                 val media = graph.videoStore.title(current.titleId) ?: error("Title was removed")
                 title = media
-                if (media.sourceId != DIRECT_VIDEO_SOURCE &&
-                    graph.videoExtensions.installed.value.isEmpty()
-                ) {
-                    graph.videoExtensions.loadInstalled()
-                }
-                if (streams.isEmpty()) streams = graph.videoStreams.list(media, current)
-                val stream = graph.videoStreams.resolve(media, streams[selectedStream.coerceIn(streams.indices)])
-                if (server == null && media.sourceId != DIRECT_VIDEO_SOURCE) {
-                    server = (graph.videoExtensions.source(media.sourceId) as? AnimeHttpSource)?.createHttpServer()
-                    withContext(Dispatchers.IO) { server?.start() }
-                }
-                val playable = if (stream.usesHttpServer()) {
-                    val httpServer = server ?: error("This stream requires a source HTTP server")
-                    check(httpServer.isRunning()) { "Source HTTP server could not start" }
-                    stream.copyHttpServer(httpServer.listeningPort)
+                queue = orderedVideoEpisodes(graph.videoStore.episodes(media.id))
+                switchingEpisode = false
+                val offline = graph.videoDownloads.offline(current.id)
+                val playbackSource = if (offline == null) {
+                    if (media.sourceId != DIRECT_VIDEO_SOURCE &&
+                        graph.videoExtensions.installed.value.isEmpty()
+                    ) {
+                        graph.videoExtensions.loadInstalled()
+                    }
+                    if (streams.isEmpty()) streams = graph.videoStreams.list(media, current)
+                    val stream = graph.videoStreams.resolve(media, streams[selectedStream.coerceIn(streams.indices)])
+                    if (server == null && media.sourceId != DIRECT_VIDEO_SOURCE) {
+                        server = (graph.videoExtensions.source(media.sourceId) as? AnimeHttpSource)?.createHttpServer()
+                        withContext(Dispatchers.IO) { server?.start() }
+                    }
+                    val playable = if (stream.usesHttpServer()) {
+                        val httpServer = server ?: error("This stream requires a source HTTP server")
+                        check(httpServer.isRunning()) { "Source HTTP server could not start" }
+                        stream.copyHttpServer(httpServer.listeningPort)
+                    } else {
+                        stream
+                    }
+                    val source = if (media.sourceId ==
+                        DIRECT_VIDEO_SOURCE
+                    ) {
+                        null
+                    } else {
+                        graph.videoExtensions.source(media.sourceId) as? AnimeHttpSource
+                    }
+                    val headers = (source?.headers?.newBuilder() ?: okhttp3.Headers.Builder()).apply {
+                        playable.headers?.forEach { (name, value) -> set(name, value) }
+                    }.build()
+                    val playbackClient = source?.client ?: graph.networkHelper.client
+                    val dataSource = OkHttpDataSource.Factory(playbackClient)
+                        .setDefaultRequestProperties(headers.toMap())
+                    val item = MediaItem.Builder().setUri(playable.videoUrl)
+                        .setSubtitleConfigurations(
+                            playable.subtitleTracks.map { track ->
+                                val path = track.url.substringBefore('?').lowercase()
+                                val mime = when {
+                                    path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+                                    path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+                                    else -> MimeTypes.TEXT_VTT
+                                }
+                                MediaItem.SubtitleConfiguration.Builder(
+                                    track.url.toUri(),
+                                ).setMimeType(mime).setLanguage(track.lang).setLabel(track.lang).build()
+                            },
+                        )
+                    val mime = graph.videoStreams.mimeType(playable.copy(headers = headers), playbackClient)
+                    mime?.let(item::setMimeType)
+                    val factory = DefaultMediaSourceFactory(dataSource)
+                    val primary = factory.createMediaSource(item.build())
+                    val audio = playable.audioTracks.map {
+                        factory.createMediaSource(MediaItem.fromUri(it.url))
+                    }
+                    if (audio.isEmpty()) primary else MergingMediaSource(true, primary, *audio.toTypedArray())
                 } else {
-                    stream
+                    val (request, metadata) = offline
+                    val factory = DefaultMediaSourceFactory(graph.videoDownloads.offlineDataSource())
+                    val subtitles = metadata.subtitles.map { track ->
+                        MediaItem.SubtitleConfiguration.Builder(track.url.toUri()).setMimeType(track.mime)
+                            .setLanguage(track.language).setLabel(track.language).build()
+                    }
+                    val item = request.toMediaItem().buildUpon().setSubtitleConfigurations(subtitles).build()
+                    val primary = factory.createMediaSource(item)
+                    val audio = metadata.audio.map { factory.createMediaSource(MediaItem.fromUri(it.url)) }
+                    if (audio.isEmpty()) primary else MergingMediaSource(true, primary, *audio.toTypedArray())
                 }
-                val source = if (media.sourceId ==
-                    DIRECT_VIDEO_SOURCE
-                ) {
-                    null
-                } else {
-                    graph.videoExtensions.source(media.sourceId) as? AnimeHttpSource
-                }
-                val headers = (source?.headers?.newBuilder() ?: okhttp3.Headers.Builder()).apply {
-                    playable.headers?.forEach { (name, value) -> set(name, value) }
-                }.build()
-                val playbackClient = source?.client ?: graph.networkHelper.client
-                val dataSource = OkHttpDataSource.Factory(playbackClient)
-                    .setDefaultRequestProperties(headers.toMap())
-                val item = MediaItem.Builder().setUri(playable.videoUrl)
-                    .setSubtitleConfigurations(
-                        playable.subtitleTracks.map { track ->
-                            val path = track.url.substringBefore('?').lowercase()
-                            val mime = when {
-                                path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
-                                path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-                                else -> MimeTypes.TEXT_VTT
-                            }
-                            MediaItem.SubtitleConfiguration.Builder(
-                                track.url.toUri(),
-                            ).setMimeType(mime).setLanguage(track.lang).setLabel(track.lang).build()
-                        },
-                    )
-                graph.videoStreams.mimeType(playable.copy(headers = headers), playbackClient)?.let(item::setMimeType)
                 player = ExoPlayer.Builder(this@VideoPlayerActivity)
                     .setSeekBackIncrementMs(VideoSeek.BACK_MS)
                     .setSeekForwardIncrementMs(VideoSeek.FORWARD_MS)
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource)).build().apply {
+                    .build().apply {
                         setAudioAttributes(AudioAttributes.DEFAULT, true)
                         setHandleAudioBecomingNoisy(true)
                         addListener(object : Player.Listener {
@@ -317,7 +363,17 @@ class VideoPlayerActivity : BaseActivity() {
                                 }
                             }
                             override fun onPlaybackStateChanged(state: Int) {
-                                if (state == Player.STATE_ENDED) persist(sync = true)
+                                if (state == Player.STATE_ENDED) {
+                                    persist(sync = true)
+                                    lifecycleScope.launch {
+                                        kotlinx.coroutines.yield()
+                                        if (player === this@apply &&
+                                            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                        ) {
+                                            moveEpisode(1)
+                                        }
+                                    }
+                                }
                             }
                             override fun onIsPlayingChanged(isPlaying: Boolean) {
                                 persist(sync = false)
@@ -328,22 +384,8 @@ class VideoPlayerActivity : BaseActivity() {
                                 }
                             }
                         })
-                        val factory = DefaultMediaSourceFactory(dataSource)
-                        val primary = factory.createMediaSource(item.build())
-                        val audio = playable.audioTracks.map { track ->
-                            factory.createMediaSource(MediaItem.fromUri(track.url))
-                        }
-                        val source = if (audio.isEmpty()) {
-                            primary
-                        } else {
-                            MergingMediaSource(
-                                true,
-                                primary,
-                                *audio.toTypedArray(),
-                            )
-                        }
                         setMediaSource(
-                            source,
+                            playbackSource,
                             resumePosition.takeIf { it > 0 } ?: if (current.watched) 0 else current.position,
                         )
                         prepare()
@@ -361,6 +403,22 @@ class VideoPlayerActivity : BaseActivity() {
                 error = e.message ?: "Unable to play video"
             }
         }
+    }
+
+    private fun moveEpisode(direction: Int) {
+        if (switchingEpisode) return
+        val next = adjacentVideoEpisode(queue, episode?.id ?: return, direction) ?: return
+        switchingEpisode = true
+        persist(sync = true)
+        intent.putExtra("episode", next.id)
+        resumePosition = 0
+        selectedStream = 0
+        streams = emptyList()
+        chooseStream = false
+        streamRefreshAttempts = 0
+        server?.stop()
+        server = null
+        startPlayback()
     }
 
     private fun persist(sync: Boolean) {
@@ -383,6 +441,7 @@ class VideoPlayerActivity : BaseActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putLong("position", player?.currentPosition ?: resumePosition)
         outState.putInt("stream", selectedStream)
+        outState.putLong("episode", intent.getLongExtra("episode", -1))
         super.onSaveInstanceState(outState)
     }
 
@@ -391,8 +450,10 @@ class VideoPlayerActivity : BaseActivity() {
         persist(sync = true)
         loadJob?.cancel()
         sampleJob?.cancel()
+        (playerView as? DoubleTapPlayerView)?.resetGesture()
         player?.release()
         player = null
+        lastPlayingTick = 0L
         server?.stop()
         server = null
         super.onStop()

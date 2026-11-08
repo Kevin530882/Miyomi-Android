@@ -4,9 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
-import android.graphics.Bitmap
 import android.os.Build
-import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationChannelGroupCompat
 import androidx.core.app.NotificationCompat
@@ -14,20 +12,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationManagerCompat.NotificationWithIdAndTag
 import androidx.core.content.PermissionChecker
 import androidx.core.content.getSystemService
-import androidx.core.graphics.drawable.toBitmap
 import eu.kanade.tachiyomi.R
-import mihon.app.di.appGraph
 
 val Context.notificationManager: NotificationManager
     get() = getSystemService()!!
-
-/** Adaptive/vector drawables must be rendered; BitmapFactory only decodes bitmap resources. */
-fun Context.miyomiNotificationBitmap(): Bitmap {
-    val dark = LauncherIconManager.isDark(appGraph.uiPreferences.themeMode.get(), applicationContext.isNightMode())
-    val icon = if (dark) R.mipmap.ic_launcher_dark else R.mipmap.ic_launcher_light
-    val size = (64 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
-    return requireNotNull(AppCompatResources.getDrawable(this, icon)).toBitmap(width = size, height = size)
-}
 
 fun Context.notify(id: Int, channelId: String, block: (NotificationCompat.Builder.() -> Unit)? = null) {
     val notification = notificationBuilder(channelId, block).build()
@@ -78,6 +66,7 @@ fun Context.notificationBuilder(
     block: (NotificationCompat.Builder.() -> Unit)? = null,
 ): NotificationCompat.Builder {
     val builder = NotificationCompat.Builder(this, channelId)
+        .setSmallIcon(R.drawable.ic_miyomi_notification)
         .setColor(getColor(R.color.miyomi_icon_foreground))
     if (block != null) {
         builder.block()

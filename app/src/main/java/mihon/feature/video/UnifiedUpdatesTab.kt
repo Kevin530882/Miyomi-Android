@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
@@ -55,6 +56,8 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Refresh
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
+import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.coroutines.cancellation.CancellationException
@@ -143,8 +146,23 @@ private fun VideoUpdatesContent() {
             }
             items(visibleUpdates.sortedByDescending { it.episode.fetched }, key = { it.episode.id }) { update ->
                 ListItem(
-                    headlineContent = { Text(update.title.title, maxLines = 2) },
-                    supportingContent = { Text(update.episode.name) },
+                    headlineContent = {
+                        Text(
+                            update.title.title,
+                            maxLines = 2,
+                            color = LocalContentColor.current.copy(
+                                alpha = if (update.episode.watched) DISABLED_ALPHA else 1f,
+                            ),
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            update.episode.name,
+                            color = LocalContentColor.current.copy(
+                                alpha = if (update.episode.watched) DISABLED_ALPHA else SECONDARY_ALPHA,
+                            ),
+                        )
+                    },
                     modifier = Modifier.clickable {
                         context.startActivity(VideoPlayerActivity.intent(context, update.episode.id))
                     },

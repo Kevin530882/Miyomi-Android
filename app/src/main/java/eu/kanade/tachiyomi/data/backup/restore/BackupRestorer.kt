@@ -7,6 +7,7 @@ import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import eu.kanade.tachiyomi.data.backup.BackupDecoder
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
+import eu.kanade.tachiyomi.data.backup.InstalledExtensionBackup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -16,6 +17,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
+import eu.kanade.tachiyomi.data.backup.validateExtensionManifest
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +53,7 @@ class BackupRestorer(
     private val extensionStoreRestorer: ExtensionStoreRestorer,
     private val mangaRestorer: MangaRestorer,
     private val videoBackup: mihon.feature.video.VideoBackup,
+    private val installedExtensionBackup: InstalledExtensionBackup,
     private val backupDecoder: BackupDecoder,
     private val sourceManager: SourceManager,
     private val stubSourceRepository: StubSourceRepository,
@@ -98,7 +101,10 @@ class BackupRestorer(
     }
 
     private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {
-        val (entryCount, backup) = backupDecoder.decodeMetadata(uri)
+        val (entryCount, backup, extensionCount) = backupDecoder.decodeMetadata(uri)
+        validateExtensionManifest(backup.backupInstalledExtensions)
+        require(extensionCount == backup.backupInstalledExtensions.size) { "Missing extension APKs in backup" }
+        if (options.installedExtensions) restoreAmount += backup.backupInstalledExtensions.size
 
         // Store source mapping for error messages
         val backupMaps = backup.backupSources
@@ -158,6 +164,32 @@ class BackupRestorer(
             }
 
             // TODO: optionally trigger online library + tracker update
+        }
+
+        // Repository pins and preferences must be restored before normal extension loading resumes.
+        if (options.installedExtensions && backup.backupInstalledExtensions.isNotEmpty()) {
+            var index = 0
+            backupDecoder.decodeExtensionApks(uri).collect { apk ->
+                val entry = backup.backupInstalledExtensions.getOrNull(index)
+                try {
+                    requireNotNull(entry) { "Undeclared extension APK in backup" }
+                    installedExtensionBackup.restore(entry, apk)
+                } catch (e: Exception) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    errors.add(Date() to "Extension restore (${entry?.packageName ?: index}): ${e.message}")
+                }
+                index++
+                notifier.showRestoreProgress(
+                    entry?.packageName.orEmpty(),
+                    restoreProgress.incrementAndFetch(),
+                    restoreAmount,
+                    isSync,
+                )
+            }
+            if (index != backup.backupInstalledExtensions.size) {
+                errors.add(Date() to "Backup is missing installed extension APKs")
+            }
+            installedExtensionBackup.reload()
         }
     }
 

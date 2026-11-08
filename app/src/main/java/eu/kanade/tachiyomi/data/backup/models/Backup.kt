@@ -14,4 +14,7 @@ data class Backup(
     @ProtoNumber(106) var backupExtensionStores: List<BackupExtensionStore> = emptyList(),
     // Versioned video payload is separate from comic source, title and category IDs.
     @ProtoNumber(200) val backupVideos: String? = null,
+    @ProtoNumber(201) val backupInstalledExtensions: List<BackupInstalledExtension> = emptyList(),
+    // Runtime readers skip these blobs when reading metadata. Writers stream one APK at a time.
+    @ProtoNumber(202) val backupExtensionApks: List<ByteArray> = emptyList(),
 )

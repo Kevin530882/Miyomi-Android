@@ -24,13 +24,22 @@ class BackupFileValidator(
      */
     suspend fun validate(uri: Uri): Results {
         val trackerIds = mutableSetOf<Int>()
-        val backup = try {
+        val metadata = try {
             backupDecoder.decodeMetadata(uri, TrackedManga.serializer()) { manga ->
                 manga.tracking.mapTo(trackerIds) { it.syncId }
-            }.backup
+            }
         } catch (e: Exception) {
             throw IllegalStateException(e)
         }
+        val backup = metadata.backup
+        validateExtensionManifest(backup.backupInstalledExtensions)
+        require(metadata.extensionCount == backup.backupInstalledExtensions.size) { "Missing extension APKs in backup" }
+        val bundledComicSources = backup.backupInstalledExtensions
+            .filter { it.kind == eu.kanade.tachiyomi.data.backup.models.BackupExtensionKind.COMIC }
+            .flatMap { it.sourceIds }.toSet()
+        val bundledVideoSources = backup.backupInstalledExtensions
+            .filter { it.kind == eu.kanade.tachiyomi.data.backup.models.BackupExtensionKind.VIDEO }
+            .flatMap { it.sourceIds }.toSet()
 
         val videos = backup.backupVideos?.let { json.decodeFromString<mihon.feature.video.VideoBackupData>(it) }
         require(videos == null || videos.version == 1) { "Unsupported video backup version" }
@@ -41,12 +50,12 @@ class BackupFileValidator(
             videoExtensions.loadInstalled()
             val installed = videoExtensions.installed.value.flatMap { it.sources }.map { it.id }.toSet()
             videos!!.entries.map { it.title.sourceId }.distinct()
-                .filter { it != -1L && it !in installed }.map { "Video source $it" }
+                .filter { it != -1L && it !in installed && it !in bundledVideoSources }.map { "Video source $it" }
         }
 
         val sources = backup.backupSources.associate { it.sourceId to it.name }
         val missingSources = sources
-            .filterKeys { sourceManager.get(it) == null }
+            .filterKeys { sourceManager.get(it) == null && it !in bundledComicSources }
             .map { (id, name) ->
                 // Some backups store the id as the name, and sources without a stub were backed up with no name
                 if (name.isBlank() || name.toLongOrNull() != null) {

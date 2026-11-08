@@ -27,7 +27,6 @@ import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.util.lang.chop
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.getBitmapOrNull
-import eu.kanade.tachiyomi.util.system.miyomiNotificationBitmap
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import tachiyomi.core.common.Constants
@@ -62,19 +61,12 @@ class LibraryUpdateNotifier(
     }
 
     /**
-     * Bitmap of the app for notifications.
-     */
-    private val notificationBitmap
-        get() = context.miyomiNotificationBitmap()
-
-    /**
      * Cached progress notification to avoid creating a lot.
      */
     val progressNotificationBuilder by lazy {
         context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
             setContentTitle(context.stringResource(MR.strings.app_name))
             setSmallIcon(MaterialSymbolsR.drawable.rounded_refresh)
-            setLargeIcon(notificationBitmap)
             setOngoing(true)
             setOnlyAlertOnce(true)
             addAction(
@@ -104,7 +96,6 @@ class LibraryUpdateNotifier(
         lastProgressNotificationTime = now
 
         progressNotificationBuilder
-            .setLargeIcon(notificationBitmap)
             .setContentTitle(
                 context.stringResource(
                     MR.strings.notification_updating_progress,
@@ -210,7 +201,6 @@ class LibraryUpdateNotifier(
             }
 
             setSmallIcon(R.drawable.ic_miyomi_notification)
-            setLargeIcon(notificationBitmap)
 
             setGroup(Notifications.GROUP_NEW_CHAPTERS)
             setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
