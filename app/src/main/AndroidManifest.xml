@@ -50,6 +50,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Tachiyomi">
 
+        <activity android:name="mihon.feature.info.MiyomiInfoActivity" android:exported="false" />
+
         <activity
             android:name=".ui.main.MainActivity"
             android:exported="true"

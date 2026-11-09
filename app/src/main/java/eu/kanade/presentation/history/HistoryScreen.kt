@@ -1,10 +1,16 @@
 package eu.kanade.presentation.history
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -13,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.unit.dp
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
@@ -23,9 +30,13 @@ import eu.kanade.presentation.history.components.HistoryItem
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.presentation.util.rememberIs24HourSystem
 import eu.kanade.tachiyomi.ui.history.HistoryViewModel
+import eu.kanade.tachiyomi.util.lang.toLocalDate
 import kotlinx.datetime.LocalDate
 import mihon.app.di.appGraph
+import mihon.feature.video.VideoArtwork
+import mihon.feature.video.VideoHistoryEntry
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.DeleteSweep
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.i18n.MR
@@ -36,6 +47,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.util.collectAsState
+import kotlin.time.Instant
 
 @Composable
 fun HistoryScreen(
@@ -46,13 +58,22 @@ fun HistoryScreen(
     onClickResume: (mangaId: Long, chapterId: Long) -> Unit,
     onClickFavorite: (mangaId: Long) -> Unit,
     onDialogChange: (HistoryViewModel.Dialog?) -> Unit,
+    navigateUp: (() -> Unit)? = null,
+    videoHistory: List<VideoHistoryEntry> = emptyList(),
+    onVideoCover: (Long) -> Unit = {},
+    onVideoResume: (Long) -> Unit = {},
+    onVideoDelete: (Long) -> Unit = {},
 ) {
+    val combined = remember(state.list, videoHistory, state.searchQuery) {
+        mergeMediaHistory(state.list.orEmpty(), videoHistory, state.searchQuery.orEmpty())
+    }
     Scaffold(
         topBar = { scrollBehavior ->
             SearchToolbar(
                 titleContent = { AppBarTitle(stringResource(MR.strings.history)) },
                 searchQuery = state.searchQuery,
                 onChangeSearchQuery = onSearchQueryChange,
+                navigateUp = navigateUp,
                 actions = {
                     AppBarActions(
                         listOf(
@@ -74,7 +95,7 @@ fun HistoryScreen(
         state.list.let {
             if (it == null) {
                 LoadingScreen(Modifier.padding(contentPadding))
-            } else if (it.isEmpty()) {
+            } else if (combined.isEmpty()) {
                 val msg = if (!state.searchQuery.isNullOrEmpty()) {
                     MR.strings.no_results_found
                 } else {
@@ -86,12 +107,15 @@ fun HistoryScreen(
                 )
             } else {
                 HistoryScreenContent(
-                    history = it,
+                    history = combined,
                     contentPadding = contentPadding,
                     onClickCover = { history -> onClickCover(history.mangaId) },
                     onClickResume = { history -> onClickResume(history.mangaId, history.chapterId) },
                     onClickDelete = { item -> onDialogChange(HistoryViewModel.Dialog.Delete(item)) },
                     onClickFavorite = { history -> onClickFavorite(history.mangaId) },
+                    onVideoCover = onVideoCover,
+                    onVideoResume = onVideoResume,
+                    onVideoDelete = onVideoDelete,
                 )
             }
         }
@@ -106,6 +130,9 @@ private fun HistoryScreenContent(
     onClickResume: (HistoryWithRelations) -> Unit,
     onClickDelete: (HistoryWithRelations) -> Unit,
     onClickFavorite: (HistoryWithRelations) -> Unit,
+    onVideoCover: (Long) -> Unit,
+    onVideoResume: (Long) -> Unit,
+    onVideoDelete: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val locale = LocalLocale.current
@@ -125,10 +152,32 @@ private fun HistoryScreenContent(
                 when (it) {
                     is HistoryUiModel.Header -> "header"
                     is HistoryUiModel.Item -> "item"
+                    is HistoryUiModel.VideoItem -> "video"
                 }
             },
         ) { item ->
             when (item) {
+                is HistoryUiModel.VideoItem -> {
+                    val entry = item.entry
+                    ListItem(
+                        headlineContent = { Text(entry.title.title) },
+                        supportingContent = { Text("${entry.episode.name} · Video") },
+                        leadingContent = {
+                            VideoArtwork(
+                                entry.title,
+                                modifier = Modifier.size(48.dp, 72.dp).clickable {
+                                    onVideoCover(entry.title.id)
+                                },
+                            )
+                        },
+                        trailingContent = {
+                            IconButton(onClick = {
+                                onVideoDelete(entry.episode.id)
+                            }) { Icon(MaterialSymbols.Rounded.Delete, "Remove from history") }
+                        },
+                        modifier = Modifier.clickable { onVideoResume(entry.episode.id) },
+                    )
+                }
                 is HistoryUiModel.Header -> {
                     ListGroupHeader(
                         modifier = Modifier.animateItem(),
@@ -155,6 +204,31 @@ private fun HistoryScreenContent(
 sealed interface HistoryUiModel {
     data class Header(val date: LocalDate) : HistoryUiModel
     data class Item(val item: HistoryWithRelations) : HistoryUiModel
+    data class VideoItem(val entry: VideoHistoryEntry) : HistoryUiModel
+}
+
+internal fun mergeMediaHistory(
+    comics: List<HistoryUiModel>,
+    videos: List<VideoHistoryEntry>,
+    query: String,
+): List<HistoryUiModel> {
+    val comicEntries = comics.filterIsInstance<HistoryUiModel.Item>().map {
+        (it.item.readAt?.toEpochMilliseconds() ?: 0L) to it
+    }
+    val entries = comicEntries +
+        videos.filter { it.title.title.contains(query, true) || it.episode.name.contains(query, true) }
+            .map { it.episode.lastWatched to HistoryUiModel.VideoItem(it) }
+    return buildList {
+        var previous: LocalDate? = null
+        entries.sortedByDescending { it.first }.forEach { (timestamp, entry) ->
+            val date = Instant.fromEpochMilliseconds(timestamp).toLocalDate()
+            if (date != previous) {
+                add(HistoryUiModel.Header(date))
+                previous = date
+            }
+            add(entry)
+        }
+    }
 }
 
 @PreviewLightDark

@@ -19,10 +19,10 @@ import eu.kanade.presentation.more.settings.screen.browse.components.ExtensionSt
 import eu.kanade.presentation.more.settings.screen.browse.components.ExtensionStoreDeleteDialog
 import eu.kanade.presentation.more.settings.screen.browse.components.ExtensionStoresScreen
 import eu.kanade.presentation.util.Screen
+import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.openInBrowser
-import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -40,7 +40,7 @@ data object VideoRepositoriesScreen : Screen() {
         var pending by remember { mutableStateOf<VideoRepository?>(null) }
         var deleting by remember { mutableStateOf<VideoRepository?>(null) }
         fun runAction(action: suspend () -> Unit) {
-            scope.launch {
+            scope.launchUiAction(context) {
                 busy = true
                 error = null
                 try {
@@ -85,7 +85,7 @@ data object VideoRepositoriesScreen : Screen() {
                 },
                 storeIndexUrls = repositories.map { it.indexUrl }.toSet(),
                 processing = busy,
-                errorMessage = error,
+                errorMessage = null,
             )
         }
         pending?.let { repo ->
@@ -118,13 +118,6 @@ data object VideoRepositoriesScreen : Screen() {
                 storeIndexUrl = repo.indexUrl,
             )
         }
-        if (error != null && !adding && pending == null) {
-            AlertDialog(
-                onDismissRequest = { error = null },
-                title = { Text(stringResource(R.string.video_repositories_title)) },
-                text = { Text(error.orEmpty()) },
-                confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } },
-            )
-        }
+        VideoErrorToast(error)
     }
 }

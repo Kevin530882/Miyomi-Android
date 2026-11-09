@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,10 +54,10 @@ import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.library.components.CoverTextOverlay
 import eu.kanade.presentation.library.components.LazyLibraryGrid
 import eu.kanade.presentation.manga.components.LibraryBottomActionMenu
-import kotlinx.coroutines.launch
+import eu.kanade.presentation.util.launchUiAction
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
+import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.FlipToBack
 import mihon.icons.materialsymbols.rounded.Refresh
 import mihon.icons.materialsymbols.rounded.SelectAll
@@ -64,17 +65,20 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import kotlin.coroutines.cancellation.CancellationException
 
 @Composable
-internal fun VideoLibraryContent() {
+internal fun VideoLibraryContent(onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
     val graph = context.appGraph
     val navigator = LocalNavigator.currentOrThrow
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val library by graph.videoStore.library.collectAsStateWithLifecycle(emptyList())
+    val videoCategories by graph.videoStore.categories.collectAsStateWithLifecycle(listOf("Default"))
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var openStream by remember { mutableStateOf(false) }
+    var showFilter by remember { mutableStateOf(false) }
+    var sourceFilter by rememberSaveable { mutableStateOf<Long?>(null) }
+    var alphabetical by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var editCategories by remember { mutableStateOf(false) }
     var removeSelected by remember { mutableStateOf(false) }
@@ -91,7 +95,7 @@ internal fun VideoLibraryContent() {
         busy = true
         editCategories = false
         removeSelected = false
-        scope.launch {
+        scope.launchUiAction(context) {
             try {
                 action(ids)
                 selectedIds = emptyList()
@@ -117,8 +121,9 @@ internal fun VideoLibraryContent() {
                 onCancelActionMode = { selectedIds = emptyList() },
                 actionModeActions = {
                     val visibleIds = library.filter {
-                        videoCategories[pager.currentPage] in it.libraryCategories() &&
-                            it.title.contains(query.orEmpty(), true)
+                        videoCategories.getOrElse(pager.currentPage) { "Default" } in it.libraryCategories() &&
+                            it.title.contains(query.orEmpty(), true) &&
+                            (sourceFilter == null || it.sourceId == sourceFilter)
                     }.map { it.id }
                     AppBarActions(
                         listOf(
@@ -136,9 +141,18 @@ internal fun VideoLibraryContent() {
         } else {
             SearchToolbar(searchEnabled = true, searchQuery = query, onChangeSearchQuery = {
                 query = it
-            }, titleContent = { AppBarTitle("Video library") }, navigateUp = { navigator.pop() }, actions = {
+            }, titleContent = { AppBarTitle("Video library") }, navigateUp = {
+                if (onBack !=
+                    null
+                ) {
+                    onBack()
+                } else {
+                    navigator.pop()
+                }
+            }, actions = {
+                IconButton(onClick = { showFilter = true }) { Icon(MaterialSymbols.Rounded.FilterList, "Filter") }
                 IconButton(enabled = !busy, onClick = {
-                    scope.launch {
+                    scope.launchUiAction(context) {
                         busy = true
                         try {
                             error = graph.videoLibrary.updateAll().takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -153,9 +167,6 @@ internal fun VideoLibraryContent() {
                         }
                     }
                 }) { Icon(MaterialSymbols.Rounded.Refresh, "Refresh library") }
-                IconButton(onClick = {
-                    openStream = true
-                }) { Icon(MaterialSymbols.AutoMirroredRounded.OpenInNew, "Open stream") }
             })
         }
     }, bottomBar = {
@@ -171,26 +182,34 @@ internal fun VideoLibraryContent() {
             onMarkAsUnreadClicked = { runSelectionAction { graph.videoStore.markWatched(it, false) } },
             onDownloadClicked = null,
             onDeleteClicked = { if (!busy) removeSelected = true },
-            onMigrateClicked = null,
+            onMigrateClicked = if (selected.size == 1) {
+                { selected.single().let { navigator.push(VideoGlobalSearchScreen(it.title, it.id)) } }
+            } else {
+                null
+            },
             markAsReadLabel = "Mark as watched",
             markAsUnreadLabel = "Mark as unwatched",
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            PrimaryScrollableTabRow(selectedTabIndex = pager.currentPage, edgePadding = 8.dp) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = pager.currentPage.coerceAtMost(videoCategories.lastIndex),
+                edgePadding = 8.dp,
+            ) {
                 videoCategories.forEachIndexed { index, category ->
                     Tab(selected = pager.currentPage == index, onClick = {
-                        scope.launch { pager.animateScrollToPage(index) }
+                        scope.launchUiAction(context) { pager.animateScrollToPage(index) }
                     }, text = { Text(category) })
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+            VideoErrorToast(error)
             HorizontalPager(pager, Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
                 val titles = library.filter {
-                    videoCategories[page] in it.libraryCategories() &&
-                        it.title.contains(query.orEmpty(), true)
-                }
+                    videoCategories.getOrElse(page) { "Default" } in it.libraryCategories() &&
+                        it.title.contains(query.orEmpty(), true) &&
+                        (sourceFilter == null || it.sourceId == sourceFilter)
+                }.let { if (alphabetical) it.sortedBy { title -> title.title.lowercase() } else it }
                 if (titles.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(24.dp)) {
                         Text(if (query.isNullOrBlank()) "No videos in this category" else "No matching videos")
@@ -245,11 +264,26 @@ internal fun VideoLibraryContent() {
             }
         }
     }
-    if (openStream) {
-        OpenVideoStreamDialog({ openStream = false }) { titleId ->
-            openStream = false
-            navigator.push(VideoDetailsScreen(titleId))
-        }
+    if (showFilter) {
+        AlertDialog(
+            onDismissRequest = { showFilter = false },
+            title = { Text("Library filters") },
+            text = {
+                Column {
+                    FilterChip(alphabetical, { alphabetical = !alphabetical }, { Text("Title A-Z") })
+                    FilterChip(sourceFilter == null, { sourceFilter = null }, { Text("All sources") })
+                    val sources = graph.videoExtensions.installed.value.flatMap {
+                        it.sources
+                    }.associate { it.id to it.name }
+                    library.map { it.sourceId }.distinct().forEach { source ->
+                        FilterChip(sourceFilter == source, { sourceFilter = source }, {
+                            Text(sources[source] ?: "Unavailable source")
+                        })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showFilter = false }) { Text("Close") } },
+        )
     }
     if (editCategories && selected.isNotEmpty()) {
         VideoCategoryDialog(selected.first(), { editCategories = false }, showRemoveAction = false) { updated ->

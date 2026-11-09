@@ -2,19 +2,14 @@ package eu.kanade.tachiyomi.ui.browse
 
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,14 +69,13 @@ data object BrowseTab : Tab {
         val comicState = rememberPagerState { 3 }
         val comicPage = comicState.currentPage
         val scope = androidx.compose.runtime.rememberCoroutineScope()
-        var videoSearchQuery by rememberSaveable { mutableStateOf<String?>(null) }
         val comicTabs = listOf(
             sourcesTab(),
             extensionsTab(extensionsViewModel),
             migrateSourceTab(),
         )
         val tabs = listOf(
-            videoBrowseTab(videoSearchQuery),
+            videoBrowseTab(),
             TabContent(
                 titleRes = MR.strings.label_comics,
                 badgeNumber = comicUpdates.takeIf { it > 0 },
@@ -116,9 +110,9 @@ data object BrowseTab : Tab {
             titleRes = MR.strings.browse,
             tabs = tabs,
             state = state,
-            searchQuery = if (state.currentPage == 0) videoSearchQuery else extensionsSearchQuery,
+            searchQuery = if (state.currentPage == 1) extensionsSearchQuery else null,
             onChangeSearchQuery = { query ->
-                if (state.currentPage == 0) videoSearchQuery = query else extensionsViewModel.search(query)
+                if (state.currentPage == 1) extensionsViewModel.search(query)
             },
             pillTabs = true,
             userScrollEnabled = false,

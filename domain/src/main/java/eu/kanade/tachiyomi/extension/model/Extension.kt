@@ -61,6 +61,10 @@ sealed interface Extension {
         val apkUrl: String,
         val iconUrl: String,
         val store: ExtensionStore,
+        val entryClasses: List<String> = emptyList(),
+        val sha256: String? = null,
+        val signingCertificate: String? = null,
+        val packageSignature: String? = null,
     ) : Extension {
 
         data class Source(

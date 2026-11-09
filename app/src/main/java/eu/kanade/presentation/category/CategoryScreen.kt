@@ -37,15 +37,19 @@ fun CategoryScreen(
     onClickDelete: (Category) -> Unit,
     onChangeOrder: (Category, Int) -> Unit,
     navigateUp: () -> Unit,
+    tabs: @Composable () -> Unit = {},
 ) {
     val lazyListState = rememberLazyListState()
     Scaffold(
         topBar = { scrollBehavior ->
-            AppBar(
-                title = stringResource(MR.strings.action_edit_categories),
-                navigateUp = navigateUp,
-                scrollBehavior = scrollBehavior,
-            )
+            androidx.compose.foundation.layout.Column {
+                AppBar(
+                    title = stringResource(MR.strings.action_edit_categories),
+                    navigateUp = navigateUp,
+                    scrollBehavior = scrollBehavior,
+                )
+                tabs()
+            }
         },
         floatingActionButton = {
             CategoryFloatingActionButton(

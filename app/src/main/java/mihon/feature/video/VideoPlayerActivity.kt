@@ -19,14 +19,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -102,6 +97,16 @@ class VideoPlayerActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
         fullscreen = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         hideSystemBars()
         onBackPressedDispatcher.addCallback(this) { leaveFullscreenOrFinish() }
@@ -114,15 +119,7 @@ class VideoPlayerActivity : BaseActivity() {
             androidx.compose.material3.Surface(color = Color.Black, contentColor = Color.White) {
                 Box(Modifier.fillMaxSize()) {
                     AndroidView(
-                        modifier = Modifier.fillMaxSize().then(
-                            if (inPictureInPicture) {
-                                Modifier
-                            } else {
-                                Modifier.windowInsetsPadding(
-                                    WindowInsets.displayCutout.union(WindowInsets.navigationBars),
-                                )
-                            },
-                        ),
+                        modifier = Modifier.fillMaxSize(),
                         factory = {
                             (
                                 LayoutInflater.from(
@@ -182,7 +179,7 @@ class VideoPlayerActivity : BaseActivity() {
                             Modifier.align(Alignment.Center).widthIn(max = 480.dp)
                                 .background(Color.Black.copy(alpha = 0.85f)).padding(24.dp),
                         ) {
-                            Text(message)
+                            VideoErrorToast(message)
                             Button(onClick = {
                                 resumePosition = player?.currentPosition ?: resumePosition
                                 streams = emptyList()

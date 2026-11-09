@@ -19,22 +19,49 @@ data class VideoBackupData(
     val version: Int = 1,
     val entries: List<VideoBackupEntry> = emptyList(),
     val repositories: List<VideoRepository> = emptyList(),
+    val categories: List<String> = emptyList(),
 )
 
 @Inject
 class VideoBackup(private val store: VideoStore, private val manager: VideoExtensionManager, private val json: Json) {
     suspend fun create(options: BackupOptions): String? {
         val data = VideoBackupData(
+            version = 2,
             entries = if (options.videos) store.backupEntries(options) else emptyList(),
             repositories = if (options.extensionStores) manager.repositories.value else emptyList(),
+            categories = if (options.videos &&
+                options.categories
+            ) {
+                store.categoryNames().filterNot { it == "Default" }
+            } else {
+                emptyList()
+            },
         )
-        return data.takeIf { it.entries.isNotEmpty() || it.repositories.isNotEmpty() }?.let { json.encodeToString(it) }
+        return data.takeIf {
+            it.entries.isNotEmpty() || it.repositories.isNotEmpty() || it.categories.isNotEmpty()
+        }?.let { json.encodeToString(it) }
     }
 
     suspend fun restore(payload: String, options: RestoreOptions) {
-        val data = json.decodeFromString<VideoBackupData>(payload)
-        require(data.version == 1) { "Unsupported video backup version" }
-        if (options.videos) store.restoreEntries(data.entries, options.categories)
+        val parsed = json.decodeFromString<VideoBackupData>(payload)
+        require(parsed.version in 1..2) { "Unsupported video backup version" }
+        val data = if (parsed.version == 1) {
+            parsed.copy(
+                entries = parsed.entries.map {
+                    it.copy(title = it.title.copy(categories = it.title.legacyLibraryCategories()))
+                },
+            )
+        } else {
+            parsed
+        }
+        if (options.videos) {
+            if (options.categories) {
+                data.categories.forEach { name ->
+                    if (name !in store.categoryNames()) store.createCategory(name)
+                }
+            }
+            store.restoreEntries(data.entries, options.categories)
+        }
         if (options.extensionStores) {
             data.repositories.forEach { repo ->
                 require(
@@ -62,5 +89,6 @@ internal fun mergeVideoEpisode(existing: VideoEpisode?, restored: VideoEpisode):
         watched = existing.watched || restored.watched,
         watchedMillis = maxOf(existing.watchedMillis, restored.watchedMillis),
         fetched = maxOf(existing.fetched, restored.fetched),
+        lastWatched = maxOf(existing.lastWatched, restored.lastWatched),
     )
 }

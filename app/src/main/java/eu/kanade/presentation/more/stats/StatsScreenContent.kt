@@ -1,21 +1,29 @@
 package eu.kanade.presentation.more.stats
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.kanade.presentation.more.stats.components.StatsItem
 import eu.kanade.presentation.more.stats.components.StatsOverviewItem
 import eu.kanade.presentation.more.stats.data.StatsData
 import eu.kanade.presentation.util.toDurationString
+import mihon.app.di.appGraph
+import mihon.feature.video.VideoStatistics
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.CollectionsBookmark
 import mihon.icons.materialsymbols.rounded.LocalLibrary
@@ -33,12 +41,35 @@ fun StatsScreenContent(
     state: StatsScreenState.Success,
     paddingValues: PaddingValues,
 ) {
+    val video by LocalContext.current.appGraph.videoStore.statistics.collectAsStateWithLifecycle(VideoStatistics())
     LazyColumn(
         contentPadding = paddingValues,
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
     ) {
         item {
-            OverviewSection(state.overview)
+            OverviewSection(
+                state.overview.copy(
+                    libraryMangaCount = state.overview.libraryMangaCount + video.titles,
+                    completedMangaCount = state.overview.completedMangaCount + video.completedTitles,
+                    totalReadDuration = state.overview.totalReadDuration + video.watchedMillis,
+                ),
+            )
+        }
+        item {
+            Column(Modifier.padding(16.dp)) {
+                Text("Videos", style = MaterialTheme.typography.titleMedium)
+                Row {
+                    StatsItem(video.titles.toString(), "In library")
+                    StatsItem(video.episodes.toString(), "Episodes")
+                    StatsItem(video.watched.toString(), "Watched")
+                }
+                Text(
+                    "Watch time: ${video.watchedMillis.toDuration(
+                        DurationUnit.MILLISECONDS,
+                    ).toDurationString(LocalContext.current, "0 min")}",
+                )
+                Text("Comics", style = MaterialTheme.typography.titleMedium)
+            }
         }
         item {
             TitlesStats(state.titles)
@@ -74,7 +105,7 @@ private fun LazyItemScope.OverviewSection(
             )
             StatsOverviewItem(
                 title = readDurationString,
-                subtitle = stringResource(MR.strings.label_read_duration),
+                subtitle = "Reading & watch time",
                 icon = MaterialSymbols.Rounded.Schedule,
             )
             StatsOverviewItem(

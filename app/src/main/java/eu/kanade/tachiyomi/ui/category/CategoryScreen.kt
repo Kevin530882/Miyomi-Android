@@ -1,8 +1,12 @@
 package eu.kanade.tachiyomi.ui.category
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.util.fastMap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -18,13 +22,36 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
 import tachiyomi.presentation.core.screens.LoadingScreen
 
-class CategoryScreen : Screen() {
+class CategoryScreen(private val initialTab: Int = 0) : Screen() {
 
     @Composable
     override fun Content() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = metroViewModel<CategoryViewModel>()
+        var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
+        val tabs: @Composable () -> Unit = {
+            androidx.compose.material3.PrimaryTabRow(selectedTabIndex = selectedTab) {
+                listOf("Videos", "Comics").forEachIndexed { index, label ->
+                    androidx.compose.material3.Tab(selectedTab == index, {
+                        selectedTab = index
+                    }, text = { androidx.compose.material3.Text(label) })
+                }
+            }
+        }
+        if (selectedTab == 0) {
+            tachiyomi.presentation.core.components.material.Scaffold(topBar = {
+                androidx.compose.foundation.layout.Column {
+                    eu.kanade.presentation.components.AppBar(title = "Categories", navigateUp = navigator::pop)
+                    tabs()
+                }
+            }) { padding ->
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(padding)) {
+                    mihon.feature.video.VideoCategoriesContent()
+                }
+            }
+            return
+        }
 
         val state by viewModel.state.collectAsStateWithLifecycle()
 
@@ -42,6 +69,7 @@ class CategoryScreen : Screen() {
             onClickDelete = { viewModel.showDialog(CategoryDialog.Delete(it)) },
             onChangeOrder = viewModel::changeOrder,
             navigateUp = navigator::pop,
+            tabs = tabs,
         )
 
         when (val dialog = successState.dialog) {

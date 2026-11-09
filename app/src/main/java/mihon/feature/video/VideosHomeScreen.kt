@@ -59,10 +59,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
-import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ArrowForward
@@ -78,7 +78,7 @@ private val QualityBadge = Regex("\\b(?:2160p|1080p|720p|4K|HD)\\b", RegexOption
 private val MovieBadge = Regex("\\bmovie\\b", RegexOption.IGNORE_CASE)
 
 @Composable
-fun VideosHomeScreen() {
+fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
     val context = LocalContext.current
     val graph = context.appGraph
     val navigator = LocalNavigator.currentOrThrow
@@ -88,10 +88,11 @@ fun VideosHomeScreen() {
     val savedScroll = rememberSaveableStateHolder()
     var playing by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    VideoErrorToast((state.feed.errors + listOfNotNull(state.sourceError, actionError)).firstOrNull())
     val noEpisodes = stringResource(R.string.video_home_no_episodes)
     fun open(title: VideoTitle, play: Boolean) {
         if (playing != null) return
-        scope.launch {
+        scope.launchUiAction(context) {
             playing = title.url
             actionError = null
             try {
@@ -104,7 +105,7 @@ fun VideosHomeScreen() {
                         val seasons = graph.videoLibrary.refresh(saved)
                         if (seasons.isNotEmpty()) {
                             navigator.push(VideoDetailsScreen(saved.id))
-                            return@launch
+                            return@launchUiAction
                         }
                         episodes = graph.videoStore.episodes(saved.id)
                     }
@@ -146,9 +147,14 @@ fun VideosHomeScreen() {
                     IconButton(enabled = state.selected != null, onClick = {
                         state.selected?.let { navigator.push(VideoSourceScreen(it.id, startWithSearch = true)) }
                     }) { Icon(MaterialSymbols.Rounded.Search, stringResource(R.string.video_search_source)) }
-                    TextButton(colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFE7BD83)), onClick = {
-                        navigator.push(VideoLibraryScreen)
-                    }) { Text(stringResource(R.string.video_home_my_list)) }
+                    TextButton(
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        onClick = {
+                            onOpenLibrary()
+                        },
+                    ) { Text(stringResource(R.string.video_home_my_list)) }
                     IconButton(
                         onClick = graph.videoHome::refresh,
                         enabled =
@@ -180,16 +186,12 @@ fun VideosHomeScreen() {
                                 state.sourceError ?: stringResource(R.string.video_home_source_help),
                             )
                             TextButton(modifier = Modifier.padding(horizontal = 12.dp), onClick = {
-                                scope.launch { HomeScreen.openTab(HomeScreen.Tab.Browse()) }
+                                scope.launchUiAction(context) { HomeScreen.openTab(HomeScreen.Tab.Browse()) }
                             }) { Text(stringResource(R.string.video_home_browse_extensions)) }
                         }
                     }
                     if (state.feed.errors.isNotEmpty() || state.sourceError != null || actionError != null) {
                         item(key = "errors") {
-                            CatalogMessage(
-                                stringResource(R.string.video_home_fetch_error),
-                                (state.feed.errors + listOfNotNull(state.sourceError, actionError)).joinToString("\n"),
-                            )
                             TextButton(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                                 enabled = !state.feed.loading,
@@ -237,7 +239,7 @@ fun VideosHomeScreen() {
                         VideoRail(
                             "My Library",
                             library.filter { it.sourceId == state.selected?.id },
-                            seeAll = { navigator.push(VideoLibraryScreen) },
+                            seeAll = { onOpenLibrary() },
                         ) { open(it, false) }
                     }
                     state.feed.rails.forEach { rail ->
@@ -312,10 +314,10 @@ private fun SourceSelector(state: VideoHomeState, select: (Long) -> Unit) {
             ),
             shape = RoundedCornerShape(10.dp),
             colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color(0xFFE7BD83),
-                unfocusedBorderColor = Color(0xFFE7BD83),
-                focusedLabelColor = Color(0xFFE7BD83),
-                unfocusedLabelColor = Color(0xFFE7BD83),
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.primary,
+                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                unfocusedLabelColor = MaterialTheme.colorScheme.primary,
             ),
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -360,7 +362,7 @@ private fun FeaturedVideo(
             ) {
                 Text(
                     stringResource(R.string.video_home_featured),
-                    color = Color(0xFFE7BD83),
+                    color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelMedium,
                     letterSpacing = 1.2.sp,
                     fontWeight = FontWeight.Medium,

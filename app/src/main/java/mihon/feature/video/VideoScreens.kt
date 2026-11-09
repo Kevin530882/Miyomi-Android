@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -32,14 +34,17 @@ import androidx.media3.exoplayer.offline.Download
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.TabOptions
-import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.Tab
+import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.model.FetchType
-import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.Refresh
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
@@ -61,7 +66,11 @@ data object VideosTab : Tab {
         )
 
     @Composable
-    override fun Content() = VideosHomeScreen()
+    override fun Content() {
+        var library by rememberSaveable { mutableStateOf(false) }
+        androidx.activity.compose.BackHandler(library) { library = false }
+        if (library) VideoLibraryContent { library = false } else VideosHomeScreen { library = true }
+    }
 }
 
 data object VideoLibraryScreen : Screen() {
@@ -79,6 +88,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         val episodes by graph.videoStore.episodesFlow(titleId).collectAsStateWithLifecycle(emptyList())
         var seasons by remember { mutableStateOf<List<VideoTitle>>(emptyList()) }
         var error by remember { mutableStateOf<String?>(null) }
+        VideoErrorToast(error)
         var busy by remember { mutableStateOf(false) }
         var tracking by remember { mutableStateOf(false) }
         var downloadEpisode by remember { mutableStateOf<VideoEpisode?>(null) }
@@ -86,7 +96,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         val downloads by graph.videoDownloads.states.collectAsStateWithLifecycle()
         LaunchedEffect(Unit) { graph.videoDownloads.observe() }
         fun refresh() {
-            scope.launch {
+            scope.launchUiAction(context) {
                 busy = true
                 error = null
                 try {
@@ -110,8 +120,24 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         var categories by remember { mutableStateOf(false) }
         var removeFromLibrary by remember { mutableStateOf(false) }
         var showCover by remember { mutableStateOf(false) }
+        var query by rememberSaveable { mutableStateOf<String?>(null) }
+        var showFilter by remember { mutableStateOf(false) }
+        var onlyUnwatched by rememberSaveable { mutableStateOf(false) }
+        var onlyDownloaded by rememberSaveable { mutableStateOf(false) }
         Scaffold(topBar = {
-            eu.kanade.presentation.components.AppBar(title = null, navigateUp = { navigator.pop() })
+            SearchToolbar(
+                titleContent = { AppBarTitle("") },
+                searchEnabled = true,
+                searchQuery = query,
+                onChangeSearchQuery = { query = it },
+                navigateUp = { navigator.pop() },
+                actions = {
+                    IconButton(onClick = { showFilter = true }) { Icon(MaterialSymbols.Rounded.FilterList, "Filter") }
+                    IconButton(enabled = !busy, onClick = ::refresh) {
+                        Icon(MaterialSymbols.Rounded.Refresh, "Refresh")
+                    }
+                },
+            )
         }) { padding ->
             LazyColumn(contentPadding = padding) {
                 title?.let { current ->
@@ -132,7 +158,6 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                         })
                         if (busy) CircularProgressIndicator(Modifier.padding(16.dp))
                         error?.let {
-                            Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                             TextButton(onClick = { refresh() }) { Text("Retry") }
                         }
                         Text(
@@ -148,10 +173,16 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                         )
                     }
                 }
-                items(orderedVideoSeasons(seasons), key = {
+                items(orderedVideoSeasons(seasons).filter { it.title.contains(query.orEmpty(), true) }, key = {
                     it.id
                 }) { season -> VideoTitleRow(season) { navigator.push(VideoDetailsScreen(season.id)) } }
-                items(orderedVideoEpisodes(episodes), key = { it.id }) { episode ->
+                items(
+                    orderedVideoEpisodes(episodes).filter {
+                        it.name.contains(query.orEmpty(), true) && (!onlyUnwatched || !it.watched) &&
+                            (!onlyDownloaded || downloads[it.id]?.state == Download.STATE_COMPLETED)
+                    },
+                    key = { it.id },
+                ) { episode ->
                     ListItem(
                         headlineContent = {
                             Text(
@@ -192,7 +223,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                             if (download == null) {
                                                 downloadEpisode = episode
                                             } else if (download.state == Download.STATE_FAILED) {
-                                                scope.launch { graph.videoDownloads.retry(episode.id) }
+                                                scope.launchUiAction(context) { graph.videoDownloads.retry(episode.id) }
                                             } else {
                                                 graph.videoDownloads.pause(episode.id, false)
                                             }
@@ -213,10 +244,18 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                 }
             }
         }
+        if (showFilter) {
+            AlertDialog(onDismissRequest = { showFilter = false }, title = { Text("Episode filters") }, text = {
+                Column {
+                    FilterChip(onlyUnwatched, { onlyUnwatched = !onlyUnwatched }, { Text("Unwatched") })
+                    FilterChip(onlyDownloaded, { onlyDownloaded = !onlyDownloaded }, { Text("Downloaded") })
+                }
+            }, confirmButton = { TextButton(onClick = { showFilter = false }) { Text("Close") } })
+        }
         if (categories) {
             title?.let { current ->
                 VideoCategoryDialog(current, { categories = false }, showRemoveAction = false) { updated ->
-                    scope.launch {
+                    scope.launchUiAction(context) {
                         title = graph.videoStore.save(updated)
                         categories = false
                     }
@@ -231,7 +270,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                 text = { Text(title?.title.orEmpty()) },
                 confirmButton = {
                     TextButton(onClick = {
-                        scope.launch {
+                        scope.launchUiAction(context) {
                             title?.let {
                                 title =
                                     graph.videoStore.save(it.copy(favorite = false, categories = emptyList()))
@@ -256,7 +295,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                 text = { Text(episode.name) },
                 confirmButton = {
                     TextButton(onClick = {
-                        scope.launch { graph.videoDownloads.delete(episode.id) }
+                        scope.launchUiAction(context) { graph.videoDownloads.delete(episode.id) }
                         deleteEpisode = null
                     }) { Text("Delete") }
                 },
@@ -268,7 +307,8 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
 
 @Composable
 private fun VideoTrackingDialog(titleId: Long, dismiss: () -> Unit) {
-    val graph = LocalContext.current.appGraph
+    val context = LocalContext.current
+    val graph = context.appGraph
     val services = graph.videoTracking.services()
     val scope = rememberCoroutineScope()
     var service by remember { mutableStateOf(services.firstOrNull()?.id) }
@@ -278,7 +318,7 @@ private fun VideoTrackingDialog(titleId: Long, dismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     fun runAction(action: suspend () -> Unit) {
-        scope.launch {
+        scope.launchUiAction(context) {
             busy = true
             error = null
             try {
@@ -328,7 +368,7 @@ private fun VideoTrackingDialog(titleId: Long, dismiss: () -> Unit) {
                     }
                 }) { Text("Search") }
                 if (busy) CircularProgressIndicator()
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                VideoErrorToast(error)
             }
             items(results, key = { it.id }) { result ->
                 TextButton(enabled = !busy, onClick = {
@@ -347,68 +387,8 @@ private fun VideoTrackingDialog(titleId: Long, dismiss: () -> Unit) {
 internal fun VideoTitleRow(title: VideoTitle, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(title.title) },
-        supportingContent = { Text(title.kind.label()) },
+        supportingContent = { Text(title.libraryCategories().joinToString(" / ")) },
         leadingContent = { VideoArtwork(title, modifier = Modifier.size(56.dp, 80.dp)) },
         modifier = Modifier.clickable(onClick = onClick),
     )
-}
-
-private fun VideoKind.label() = when (this) {
-    VideoKind.DEFAULT -> "Default"
-    VideoKind.ANIME -> "Anime"
-    VideoKind.MOVIE -> "Movie/Series"
-    VideoKind.ADULT -> "18+"
-}
-
-@Composable
-internal fun OpenVideoStreamDialog(onDismiss: () -> Unit, onOpen: (Long) -> Unit) {
-    val graph = LocalContext.current.appGraph
-    val scope = rememberCoroutineScope()
-    var url by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Open video stream") }, text = {
-        Column {
-            OutlinedTextField(name, { name = it }, label = { Text("Title") }, singleLine = true)
-            OutlinedTextField(url, { url = it }, label = { Text("MP4, M3U8, or HTML5 video URL") }, singleLine = true)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        }
-    }, confirmButton = {
-        TextButton(enabled = !busy && url.isNotBlank() && name.isNotBlank(), onClick = {
-            scope.launch {
-                busy = true
-                try {
-                    val link = url.trim().toHttpUrl().toString()
-                    graph.videoStreams.extract(link)
-                    val existing = graph.videoStore.find(DIRECT_VIDEO_SOURCE, link)
-                    val title =
-                        existing
-                            ?: graph.videoStore.save(
-                                VideoTitle(
-                                    sourceId = DIRECT_VIDEO_SOURCE,
-                                    url = link,
-                                    title = name.trim(),
-                                    favorite = true,
-                                    kind = VideoKind.MOVIE,
-                                    categories = listOf("Default"),
-                                ),
-                            )
-                    graph.videoStore.syncEpisodes(
-                        title.id,
-                        listOf(VideoEpisode(titleId = title.id, url = link, name = name.trim(), number = 1f)),
-                    )
-                    onOpen(title.id)
-                } catch (
-                    e: CancellationException,
-                ) {
-                    throw e
-                } catch (e: Exception) {
-                    error = e.message
-                } finally {
-                    busy = false
-                }
-            }
-        }) { Text("Open") }
-    }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

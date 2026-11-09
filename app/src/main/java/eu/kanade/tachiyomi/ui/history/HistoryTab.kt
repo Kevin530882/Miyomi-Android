@@ -8,6 +8,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -30,6 +31,8 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.chapter.model.Chapter
@@ -64,6 +67,8 @@ data object HistoryTab : Tab {
         val context = LocalContext.current
         val viewModel = metroViewModel<HistoryViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val videos by context.appGraph.videoStore.history.collectAsStateWithLifecycle(emptyList())
+        val scope = rememberCoroutineScope()
 
         HistoryScreen(
             state = state,
@@ -73,6 +78,11 @@ data object HistoryTab : Tab {
             onClickResume = viewModel::getNextChapterForManga,
             onDialogChange = viewModel::setDialog,
             onClickFavorite = viewModel::addFavorite,
+            navigateUp = { navigator.pop() },
+            videoHistory = videos,
+            onVideoCover = { navigator.push(mihon.feature.video.VideoDetailsScreen(it)) },
+            onVideoResume = { context.startActivity(mihon.feature.video.VideoPlayerActivity.intent(context, it)) },
+            onVideoDelete = { id -> scope.launch { context.appGraph.videoStore.clearHistory(id) } },
         )
 
         val onDismissRequest = { viewModel.setDialog(null) }
@@ -92,7 +102,10 @@ data object HistoryTab : Tab {
             is HistoryViewModel.Dialog.DeleteAll -> {
                 HistoryDeleteAllDialog(
                     onDismissRequest = onDismissRequest,
-                    onDelete = viewModel::removeAllHistory,
+                    onDelete = {
+                        viewModel.removeAllHistory()
+                        scope.launch { context.appGraph.videoStore.clearHistory() }
+                    },
                 )
             }
             is HistoryViewModel.Dialog.DuplicateManga -> {
@@ -108,7 +121,7 @@ data object HistoryTab : Tab {
                 ChangeCategoryDialog(
                     initialSelection = dialog.initialSelection,
                     onDismissRequest = onDismissRequest,
-                    onEditCategories = { navigator.push(CategoryScreen()) },
+                    onEditCategories = { navigator.push(CategoryScreen(initialTab = 1)) },
                     onConfirm = { include, _ ->
                         viewModel.moveMangaToCategoriesAndAddToLibrary(dialog.manga, include)
                     },

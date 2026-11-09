@@ -42,7 +42,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.model.Page
@@ -73,6 +72,7 @@ fun DownloadQueueList(
     onCancel: (Download) -> Unit,
     onCancelSeries: (Download) -> Unit,
     modifier: Modifier = Modifier,
+    videoContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
 ) {
     val sectionsState = remember { sections.toMutableStateList() }
     // While a section is dragged its downloads are hidden, so it moves past whole sections
@@ -145,6 +145,7 @@ fun DownloadQueueList(
         state = lazyListState,
         contentPadding = contentPadding,
     ) {
+        videoContent()
         sectionsState.forEach { section ->
             item(key = section.key) {
                 ReorderableItem(reorderableState, section.key, enabled = draggingSectionId == null) { isDragging ->

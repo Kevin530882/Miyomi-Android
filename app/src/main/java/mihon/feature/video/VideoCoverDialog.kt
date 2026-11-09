@@ -49,6 +49,7 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Size
 import eu.kanade.presentation.components.DropdownMenu
+import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.saver.Image
 import eu.kanade.tachiyomi.data.saver.ImageSaver
@@ -56,7 +57,6 @@ import eu.kanade.tachiyomi.data.saver.Location
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -86,7 +86,7 @@ internal fun VideoCoverDialog(title: VideoTitle, dismiss: () -> Unit, updated: (
         }
     }
     fun action(block: suspend () -> Unit) {
-        scope.launch { performAction(block) }
+        scope.launchUiAction(context) { performAction(block) }
     }
     suspend fun coverChanged() {
         val current = context.appGraph.videoStore.title(title.id) ?: return

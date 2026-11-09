@@ -53,7 +53,7 @@ fun CrashScreen(
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
             Text(
-                text = exception.toString(),
+                text = "Miyomi stopped unexpectedly. Restart the app or save a diagnostic log.",
                 modifier = Modifier
                     .padding(all = MaterialTheme.padding.small),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

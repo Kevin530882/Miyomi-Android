@@ -3,6 +3,7 @@ package mihon.feature.video
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.domain.base.BasePreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -15,6 +16,7 @@ import mihon.core.metro.AppCoroutineScope
 class VideoPlayback(
     private val store: VideoStore,
     private val tracking: VideoTrackingClient,
+    private val preferences: BasePreferences,
     @AppCoroutineScope private val scope: CoroutineScope,
 ) {
     private val lock = Mutex()
@@ -27,6 +29,7 @@ class VideoPlayback(
         sync: Boolean,
         playedMillis: Long = 0,
     ) = scope.launch {
+        if (preferences.incognitoMode.get()) return@launch
         lock.withLock {
             val watched = VideoProgress.isWatched(position, duration, ended)
             store.progress(episode.id, position, duration, watched, playedMillis)

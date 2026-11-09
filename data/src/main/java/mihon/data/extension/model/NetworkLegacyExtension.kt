@@ -17,6 +17,10 @@ data class NetworkLegacyExtension(
     val version: String,
     val nsfw: Int,
     val sources: List<Source>?,
+    val entryClasses: List<String> = emptyList(),
+    val sha256: String? = null,
+    val signingCertificate: String? = null,
+    val packageSignature: String? = null,
 ) {
     @Serializable
     data class Source(
@@ -57,6 +61,10 @@ data class NetworkLegacyExtension(
                 }
             },
             store = store,
+            entryClasses = entryClasses,
+            sha256 = sha256,
+            signingCertificate = signingCertificate,
+            packageSignature = packageSignature,
         )
     }
 }

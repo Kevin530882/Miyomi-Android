@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.net.toUri
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
@@ -26,8 +27,12 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.core.metro.AppCoroutineScope
 import mihon.data.extension.service.extensionResourceUrl
+import mihon.feature.extensions.CompiledComicExtensions
+import mihon.feature.extensions.unwrapExtensionApk
+import mihon.feature.extensions.validateCompiledReplacement
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
@@ -93,16 +98,40 @@ class ExtensionInstaller(
                     runInterruptible {
                         response.body.byteStream().use { input ->
                             tmpFile.outputStream().use { output ->
-                                input.copyTo(output)
+                                val buffer = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= 100L * 1024 * 1024) { "Extension package is too large" }
+                                    output.write(buffer, 0, count)
+                                }
                             }
                         }
                     }
                 }
 
                 // The store's index names the apk, but nothing ties what's served there to the store's key
+                runInterruptible { unwrapExtensionApk(tmpFile, extension.apkUrl) }
                 val packageInfo = ExtensionLoader.getArchivePackageInfo(context, tmpFile)
-                    ?: throw IOException("Downloaded file is not a valid extension APK")
+                if (packageInfo == null) {
+                    ensureActive()
+                    step.value = InstallStep.Installing
+                    CompiledComicExtensions.install(context, tmpFile, extension)
+                    ExtensionInstallReceiver.notifyReplaced(context, extension.pkgName)
+                    tmpFile.delete()
+                    step.value = InstallStep.Installed
+                    return@launch
+                }
                 check(packageInfo.packageName == extension.pkgName) { "Downloaded APK has a different package name" }
+                validateCompiledReplacement(
+                    File(context.filesDir, "exts"),
+                    context.appGraph.json,
+                    packageInfo.packageName,
+                    PackageInfoCompat.getLongVersionCode(packageInfo),
+                    ExtensionLoader.getSignatures(packageInfo).orEmpty(),
+                )
                 check(extension.store.signingKey in ExtensionLoader.getSignatures(packageInfo).orEmpty()) {
                     "Extension isn't signed with the key of ${extension.store.name}"
                 }
@@ -203,6 +232,7 @@ class ExtensionInstaller(
      * @param pkgName The package name of the extension to uninstall
      */
     fun uninstallApk(pkgName: String) {
+        CompiledComicExtensions.uninstall(context, pkgName)
         if (context.isPackageInstalled(pkgName)) {
             @Suppress("DEPRECATION")
             val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE, "package:$pkgName".toUri())

@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.ui.main.MainActivity
+import mihon.feature.info.MiyomiInfoActivity
+import mihon.feature.info.miyomiPageForUrl
 import tachiyomi.core.common.Constants
 
 /**
@@ -51,7 +53,12 @@ object NotificationHandler {
     }
 
     fun openUrl(context: Context, url: String): PendingIntent {
-        val notificationIntent = Intent(Intent.ACTION_VIEW, url.toUri())
+        val page = miyomiPageForUrl(url)
+        val notificationIntent = if (page == null) {
+            Intent(Intent.ACTION_VIEW, url.toUri())
+        } else {
+            Intent(context, MiyomiInfoActivity::class.java).putExtra("page", page.name).setData(url.toUri())
+        }
         return PendingIntent.getActivity(context, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE)
     }
 }

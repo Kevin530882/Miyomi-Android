@@ -30,6 +30,11 @@ import mihon.data.dalvik.DelegateLastClassLoaderCompat
 import mihon.data.extension.service.VideoExtensionStoreService
 import mihon.data.extension.service.extensionResourceUrl
 import mihon.domain.extension.model.ExtensionStore
+import mihon.feature.extensions.CompiledExtensionPackage
+import mihon.feature.extensions.compiledPackageMetadata
+import mihon.feature.extensions.unwrapExtensionApk
+import mihon.feature.extensions.validateCompiledReplacement
+import mihon.feature.extensions.writeCompiledExtension
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -94,6 +99,7 @@ class VideoExtensionManager(
         val modified: Long,
         val size: Long,
         val extension: InstalledVideoExtension,
+        val metadata: CompiledExtensionPackage? = null,
     )
     private val loadedApks = mutableMapOf<String, LoadedApk>()
     private val _repositories =
@@ -109,6 +115,21 @@ class VideoExtensionManager(
         prefs.getStringSet("pinned_sources", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet(),
     )
     val pinnedSources = _pinnedSources.asStateFlow()
+
+    private val _hiddenSources =
+        MutableStateFlow(
+            prefs.getStringSet("hidden_sources", emptySet()).orEmpty().mapNotNull {
+                it.toLongOrNull()
+            }.toSet(),
+        )
+    val hiddenSources = _hiddenSources.asStateFlow()
+
+    fun toggleSource(sourceId: Long) {
+        val current = _hiddenSources.value
+        val next = if (sourceId in current) current - sourceId else current + sourceId
+        prefs.edit().putStringSet("hidden_sources", next.map { it.toString() }.toSet()).apply()
+        _hiddenSources.value = next
+    }
 
     fun togglePin(sourceId: Long) {
         val current = _pinnedSources.value
@@ -213,6 +234,12 @@ class VideoExtensionManager(
                         }
                     }
                 }
+                unwrapExtensionApk(staged, extension.apkUrl)
+                if (archive(staged) == null) {
+                    installCompiled(staged, extension)
+                    _installed.value = loadExtensions()
+                    return@withContext
+                }
                 val pkg = archive(staged) ?: error("Invalid extension APK")
                 require(isVideo(pkg) && pkg.packageName == extension.pkgName) {
                     "APK is not the requested video extension"
@@ -233,6 +260,13 @@ class VideoExtensionManager(
                     require(signatures(pkg).containsAll(signatures(previousApk))) { "Extension signing key changed" }
                 }
                 val current = installed.value.firstOrNull { it.pkg == pkg.packageName }
+                validateCompiledReplacement(
+                    directory,
+                    json,
+                    pkg.packageName,
+                    PackageInfoCompat.getLongVersionCode(pkg),
+                    signatures(pkg),
+                )
                 require(current == null || extension.versionCode >= current.versionCode) {
                     "Extension downgrades are not allowed"
                 }
@@ -250,7 +284,23 @@ class VideoExtensionManager(
     suspend fun uninstall(pkg: String) = lock.withLock {
         withContext(Dispatchers.IO) {
             require(installed.value.any { it.pkg == pkg && it.private })
-            check(File(directory, "$pkg.ext").delete()) { "Cannot remove extension" }
+            val metadata = File(directory, "$pkg.package.json")
+            val compiled = metadata.takeIf {
+                it.isFile
+            }?.let { json.decodeFromString<CompiledExtensionPackage>(it.readText()) }
+            if (compiled != null) {
+                check(metadata.delete()) { "Cannot remove extension metadata" }
+                if (compiled.fileName.matches(
+                        Regex("[A-Za-z0-9_.-]+\\.(jar|dex|zip)"),
+                    )
+                ) {
+                    File(directory, compiled.fileName).delete()
+                }
+                File(directory, "$pkg.ext").delete()
+                loadedApks.remove(pkg)
+            } else {
+                check(File(directory, "$pkg.ext").delete()) { "Cannot remove extension" }
+            }
             _installed.value = loadExtensions()
         }
     }
@@ -301,8 +351,13 @@ class VideoExtensionManager(
             }
         }
         val packages = (shared + private).groupBy { it.first.packageName }
-        loadedApks.keys.retainAll(packages.keys)
-        return packages.values.map { versions ->
+        loadedApks.keys.retainAll(
+            packages.keys +
+                directory.listFiles().orEmpty().filter {
+                    it.name.endsWith(".package.json")
+                }.map { it.name.removeSuffix(".package.json") },
+        )
+        val apks = packages.values.map { versions ->
             val (pkg, isPrivate) = versions.maxBy { PackageInfoCompat.getLongVersionCode(it.first) }
             var name = pkg.packageName
             try {
@@ -379,12 +434,97 @@ class VideoExtensionManager(
                     name,
                     PackageInfoCompat.getLongVersionCode(pkg),
                     emptyList(),
-                    "${e::class.simpleName}: ${e.message}",
+                    "Extension could not be loaded. Update its package or check the repository.",
                     isPrivate,
                 )
             }
         }
+        return (apks + loadCompiled(forcePackage)).groupBy {
+            it.pkg
+        }.values.map { versions -> versions.maxBy { it.versionCode } }
     }
+
+    private fun installCompiled(staged: File, extension: Extension.Available) {
+        require(extension.libVersion in SUPPORTED_LIBS) { "Unsupported Aniyomi extension API" }
+        val metadata = compiledPackageMetadata(extension)
+        require(installed.value.none { it.pkg == metadata.pkg && it.versionCode > metadata.versionCode }) {
+            "Extension downgrades are not allowed"
+        }
+        val previousApk = File(directory, "${metadata.pkg}.ext").takeIf { it.isFile }?.let(::archive)
+        require(previousApk == null || metadata.signingKey in signatures(previousApk)) {
+            "Extension signing key changed"
+        }
+        writeCompiledExtension(directory, json, staged, metadata)
+    }
+
+    private fun loadCompiled(forcePackage: String?): List<InstalledVideoExtension> = directory.listFiles().orEmpty()
+        .filter { it.name.endsWith(".package.json") }.mapNotNull { record ->
+            var metadata: CompiledExtensionPackage? = null
+            try {
+                val info = json.decodeFromString<CompiledExtensionPackage>(record.readText()).also { metadata = it }
+                require(record.name == "${info.pkg}.package.json") { "Extension metadata identity mismatch" }
+                require(
+                    repositories.value.any {
+                        it.signingKey == info.signingKey
+                    },
+                ) { "Add and trust the extension's video repository first" }
+                require(info.libVersion in SUPPORTED_LIBS) { "Unsupported Aniyomi extension API" }
+                if (sourcePreferences.applyContentWarningsToInstalled.get()) {
+                    require(
+                        mihon.domain.extension.model.ContentWarning.entries[info.contentWarning] in
+                            sourcePreferences.enabledContentWarnings.get(),
+                    ) { "Filtered by content settings" }
+                }
+                val payload = File(directory, info.fileName)
+                info.verify(payload)
+                val existing = loadedApks[info.pkg]
+                if (info.pkg != forcePackage && existing?.path == payload.absolutePath &&
+                    existing.modified == payload.lastModified() &&
+                    existing.size == payload.length() && existing.metadata == info
+                ) {
+                    return@mapNotNull existing.extension
+                }
+                val loader = DelegateLastClassLoaderCompat(payload.absolutePath, null, context.classLoader)
+                val sources = info.entryClasses.flatMap { type ->
+                    when (val source = Class.forName(type, false, loader).getDeclaredConstructor().newInstance()) {
+                        is AnimeSource -> listOf(source)
+                        is AnimeSourceFactory -> source.createSources()
+                        else -> error("Unknown video source entry class")
+                    }
+                }
+                InstalledVideoExtension(
+                    info.pkg,
+                    info.name,
+                    info.versionCode,
+                    sources,
+                    private = true,
+                    libVersion = info.libVersion,
+                ).also {
+                    loadedApks[info.pkg] = LoadedApk(
+                        payload.absolutePath,
+                        payload.lastModified(),
+                        payload.length(),
+                        it,
+                        info,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "Compiled video extension load failed" }
+                metadata?.let {
+                    InstalledVideoExtension(
+                        it.pkg,
+                        it.name,
+                        it.versionCode,
+                        emptyList(),
+                        "Extension could not be loaded. Check its repository and update the package.",
+                        true,
+                        it.libVersion,
+                    )
+                }
+            }
+        }
 
     private fun isVideo(pkg: PackageInfo) = pkg.reqFeatures.orEmpty().any { it.name == "tachiyomi.animeextension" }
     private fun signatures(pkg: PackageInfo) = ExtensionLoader.getSignatures(pkg).orEmpty().map { it.lowercase() }

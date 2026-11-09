@@ -3,11 +3,15 @@ package eu.kanade.tachiyomi.ui.more
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.media3.exoplayer.offline.Download
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -35,7 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mihon.feature.support.SupportUsScreen
+import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -63,10 +67,25 @@ data object MoreTab : Tab {
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = metroViewModel<MoreViewModel>()
         val downloadQueueState by viewModel.downloadQueueState.collectAsState()
+        val videos = LocalContext.current.appGraph.videoDownloads
+        val videoDownloads by videos.states.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { videos.observe() }
+        val pendingVideos = videoDownloads.values.count { it.state != Download.STATE_COMPLETED }
+        val comicCount = when (val queue = downloadQueueState) {
+            DownloadQueueState.Stopped -> 0
+            is DownloadQueueState.Downloading -> queue.pending
+            is DownloadQueueState.Paused -> queue.pending
+        }
+        val combinedQueue = when {
+            pendingVideos + comicCount == 0 -> DownloadQueueState.Stopped
+            downloadQueueState is DownloadQueueState.Downloading ||
+                videoDownloads.values.any {
+                    it.state == Download.STATE_DOWNLOADING
+                } -> DownloadQueueState.Downloading(pendingVideos + comicCount)
+            else -> DownloadQueueState.Paused(pendingVideos + comicCount)
+        }
         MoreScreen(
-            downloadQueueStateProvider = { downloadQueueState },
-            downloadedOnly = viewModel.downloadedOnly,
-            onDownloadedOnlyChange = { viewModel.downloadedOnly = it },
+            downloadQueueStateProvider = { combinedQueue },
             incognitoMode = viewModel.incognitoMode,
             onIncognitoModeChange = { viewModel.incognitoMode = it },
             onClickDownloadQueue = { navigator.push(DownloadQueueScreen) },
@@ -75,8 +94,6 @@ data object MoreTab : Tab {
             onClickHistory = { navigator.push(mihon.feature.video.ComicHistoryScreen) },
             onClickDataAndStorage = { navigator.push(SettingsScreen(SettingsScreen.Destination.DataAndStorage)) },
             onClickSettings = { navigator.push(SettingsScreen()) },
-            onClickSupport = { navigator.push(SupportUsScreen()) },
-            onClickAbout = { navigator.push(SettingsScreen(SettingsScreen.Destination.About)) },
         )
     }
 }
@@ -89,7 +106,6 @@ class MoreViewModel(
     preferences: BasePreferences,
 ) : ViewModel() {
 
-    var downloadedOnly by preferences.downloadedOnly.asState(viewModelScope)
     var incognitoMode by preferences.incognitoMode.asState(viewModelScope)
 
     private var _downloadQueueState: MutableStateFlow<DownloadQueueState> = MutableStateFlow(DownloadQueueState.Stopped)

@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.lang.truncateCenter
 import logcat.LogPriority
 import mihon.app.di.appGraph
+import mihon.feature.info.openMiyomiLink
 import rikka.shizuku.ShizukuProvider
 import rikka.sui.Sui
 import tachiyomi.core.common.i18n.stringResource
@@ -61,6 +62,7 @@ fun Context.openInBrowser(url: String, forceDefaultBrowser: Boolean = false) {
 }
 
 fun Context.openInBrowser(uri: Uri, forceDefaultBrowser: Boolean = false) {
+    if (openMiyomiLink(uri.toString())) return
     try {
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             // Force default browser so that verified extensions don't re-open Tachiyomi

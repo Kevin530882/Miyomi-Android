@@ -23,15 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
+import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.animesource.model.Video
-import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import kotlin.coroutines.cancellation.CancellationException
 
 @UnstableApi
 @Composable
 internal fun VideoDownloadDialog(title: VideoTitle, episode: VideoEpisode, dismiss: () -> Unit) {
-    val graph = LocalContext.current.appGraph
+    val context = LocalContext.current
+    val graph = context.appGraph
     val scope = rememberCoroutineScope()
     var streams by remember { mutableStateOf<List<Video>>(emptyList()) }
     var plan by remember { mutableStateOf<VideoDownloadPlan?>(null) }
@@ -74,7 +75,7 @@ internal fun VideoDownloadDialog(title: VideoTitle, episode: VideoEpisode, dismi
             Text("Saved on this device until you delete it.", style = MaterialTheme.typography.bodySmall)
             if (busy) CircularProgressIndicator()
             error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error)
+                VideoErrorToast(it)
                 TextButton(onClick = {
                     plan = null
                     retry++
@@ -86,7 +87,7 @@ internal fun VideoDownloadDialog(title: VideoTitle, episode: VideoEpisode, dismi
                     if (prepared == null) {
                         items(streams.size) { i ->
                             TextButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
-                                scope.launch {
+                                scope.launchUiAction(context) {
                                     busy = true
                                     error = null
                                     try {

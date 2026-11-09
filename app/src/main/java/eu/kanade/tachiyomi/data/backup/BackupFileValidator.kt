@@ -42,7 +42,7 @@ class BackupFileValidator(
             .flatMap { it.sourceIds }.toSet()
 
         val videos = backup.backupVideos?.let { json.decodeFromString<mihon.feature.video.VideoBackupData>(it) }
-        require(videos == null || videos.version == 1) { "Unsupported video backup version" }
+        require(videos == null || videos.version in 1..2) { "Unsupported video backup version" }
         videos?.entries?.flatMap { it.tracking }?.forEach { trackerIds += it.trackerId.toInt() }
         val missingVideoSources = if (videos?.entries.isNullOrEmpty()) {
             emptyList()

@@ -40,12 +40,17 @@ data class NetworkVideoExtensionStore(
         @ProtoNumber(7) val contentWarning: ContentWarning,
         @ProtoNumber(8) val isTorrent: Boolean = false,
         @ProtoNumber(9) val sources: List<Source>,
+        @ProtoNumber(10) val entryClasses: List<String> = emptyList(),
     )
 
     @Serializable
     data class Resources(
+        @JsonNames("packageUrl", "jarUrl", "dexUrl", "zipUrl")
         @ProtoNumber(1) val apkUrl: String,
         @ProtoNumber(2) val iconUrl: String,
+        @ProtoNumber(3) val sha256: String? = null,
+        @ProtoNumber(4) val signingCertificate: String? = null,
+        @ProtoNumber(5) val packageSignature: String? = null,
     )
 
     @Serializable
@@ -120,6 +125,10 @@ fun ExtensionList.toAvailableExtensions(store: ExtensionStore): List<TachiyomiEx
                 )
             },
             store = store,
+            entryClasses = extension.entryClasses,
+            sha256 = extension.resources.sha256,
+            signingCertificate = extension.resources.signingCertificate,
+            packageSignature = extension.resources.packageSignature,
         )
     }
 }

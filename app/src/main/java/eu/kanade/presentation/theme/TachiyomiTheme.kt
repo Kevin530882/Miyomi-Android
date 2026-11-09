@@ -5,8 +5,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.presentation.theme.colorscheme.BaseColorScheme
 import eu.kanade.presentation.theme.colorscheme.CatppuccinColorScheme
@@ -24,7 +27,9 @@ import eu.kanade.presentation.theme.colorscheme.TidalWaveColorScheme
 import eu.kanade.presentation.theme.colorscheme.TokyoNightColorScheme
 import eu.kanade.presentation.theme.colorscheme.YinYangColorScheme
 import eu.kanade.presentation.theme.colorscheme.YotsubaColorScheme
+import eu.kanade.tachiyomi.util.system.toast
 import mihon.app.di.appGraph
+import mihon.feature.info.openMiyomiLink
 
 @Composable
 fun TachiyomiTheme(
@@ -34,11 +39,25 @@ fun TachiyomiTheme(
 ) {
     val context = LocalContext.current
     val uiPreferences = remember { context.appGraph.uiPreferences }
-    BaseTachiyomiTheme(
-        appTheme = appTheme ?: uiPreferences.appTheme.get(),
-        isAmoled = amoled ?: uiPreferences.themeDarkAmoled.get(),
-        content = content,
-    )
+    val externalHandler = LocalUriHandler.current
+    val handler = remember(context, externalHandler) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                try {
+                    if (!context.openMiyomiLink(uri)) externalHandler.openUri(uri)
+                } catch (e: Exception) {
+                    context.toast("Unable to open this link. Check that a browser is available.")
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalUriHandler provides handler) {
+        BaseTachiyomiTheme(
+            appTheme = appTheme ?: uiPreferences.appTheme.get(),
+            isAmoled = amoled ?: uiPreferences.themeDarkAmoled.get(),
+            content = content,
+        )
+    }
 }
 
 @Composable

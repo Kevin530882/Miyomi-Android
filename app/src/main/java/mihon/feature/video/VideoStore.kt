@@ -20,7 +20,7 @@ import kotlinx.serialization.json.Json
 /** Separate schema keeps existing comic libraries, backups, and tracker IDs intact. */
 @Inject
 @SingleIn(AppScope::class)
-class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(context, "video_media.db", null, 1) {
+class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(context, "video_media.db", null, 2) {
     private val revision = MutableStateFlow(0L)
     private val trackLock = Mutex()
 
@@ -35,11 +35,131 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
             "CREATE TABLE tracking (title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE, tracker INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(title_id,tracker))",
         )
         db.execSQL("CREATE INDEX episode_title ON episodes(title_id)")
+        createCategoriesAndHistory(db)
     }
 
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createCategoriesAndHistory(db)
+            // Earlier releases did not store viewing dates; retain those entries at upgrade time.
+            db.execSQL(
+                "UPDATE episodes SET last_watched=? WHERE watched_ms>0 OR position>0 OR watched=1",
+                arrayOf(System.currentTimeMillis()),
+            )
+            // Existing assignments become ordinary editable categories. No title or episode is removed.
+            db.rawQuery("SELECT id, data FROM titles", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val title = json.decodeFromString<VideoTitle>(cursor.getString(1))
+                    val migrated = title.copy(categories = title.legacyLibraryCategories())
+                    db.execSQL(
+                        "UPDATE titles SET data=? WHERE id=?",
+                        arrayOf<Any>(json.encodeToString(migrated), cursor.getLong(0)),
+                    )
+                    migrated.libraryCategories().forEach { name ->
+                        if (name !=
+                            "Default"
+                        ) {
+                            db.execSQL("INSERT OR IGNORE INTO categories(name) VALUES(?)", arrayOf(name))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun createCategoriesAndHistory(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
+        db.execSQL("ALTER TABLE episodes ADD COLUMN last_watched INTEGER NOT NULL DEFAULT 0")
+    }
+
+    private fun categoriesInternal() = readableDatabase.rawQuery(
+        "SELECT name FROM categories ORDER BY id",
+        null,
+    ).use { c ->
+        buildList {
+            add("Default")
+            while (c.moveToNext()) add(c.getString(0))
+        }
+    }
+
+    val categories = revision.map { categoriesInternal() }.flowOn(Dispatchers.IO)
+    suspend fun categoryNames() = withContext(Dispatchers.IO) { categoriesInternal() }
+
+    suspend fun createCategory(name: String) = withContext(Dispatchers.IO) {
+        val value = name.trim()
+        require(value.isNotBlank() && !value.equals("Default", true)) { "Choose a category name other than Default" }
+        require(categoriesInternal().none { it.equals(value, true) }) { "Category already exists" }
+        writableDatabase.execSQL("INSERT INTO categories(name) VALUES(?)", arrayOf(value))
+        revision.update { it + 1 }
+    }
+
+    suspend fun changeCategory(old: String, replacement: String?) = withContext(Dispatchers.IO) {
+        require(old != "Default") { "Default is a system category" }
+        val next = replacement?.trim()
+        require(
+            next == null || (
+                next.isNotBlank() && categoriesInternal().none {
+                    it != old && it.equals(next, true)
+                }
+                ),
+        ) {
+            "Choose a unique category name"
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            titlesInternal().filter { old in it.libraryCategories() }.forEach { title ->
+                val updated = title.copy(
+                    categories = title.libraryCategories().flatMap {
+                        if (it == old) listOfNotNull(next) else listOf(it)
+                    }.ifEmpty { listOf("Default") },
+                )
+                db.execSQL("UPDATE titles SET data=? WHERE id=?", arrayOf<Any>(json.encodeToString(updated), title.id))
+            }
+            if (next == null) {
+                db.delete("categories", "name=?", arrayOf(old))
+            } else {
+                db.execSQL("UPDATE categories SET name=? WHERE name=?", arrayOf(next, old))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        revision.update { it + 1 }
+    }
+
+    val history = revision.map {
+        titlesInternal().flatMap { title ->
+            episodesInternal(title.id).filter { it.lastWatched > 0 }.map { VideoHistoryEntry(title, it) }
+        }.sortedByDescending { it.episode.lastWatched }
+    }.flowOn(Dispatchers.IO)
+
+    val statistics = revision.map {
+        val titles = titlesInternal()
+        val episodes = titles.flatMap { episodesInternal(it.id) }
+        val libraryIds = titles.filter { it.favorite }.map { it.id }.toSet()
+        val libraryEpisodes = episodes.filter { it.titleId in libraryIds }
+        VideoStatistics(
+            titles.count { it.favorite },
+            libraryEpisodes.size,
+            libraryEpisodes.count { it.watched },
+            episodes.sumOf { it.watchedMillis },
+            titles.count { title ->
+                title.favorite &&
+                    episodes.filter { it.titleId == title.id }.let { it.isNotEmpty() && it.all { e -> e.watched } }
+            },
+        )
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun clearHistory(episodeId: Long? = null) = withContext(Dispatchers.IO) {
+        writableDatabase.execSQL(
+            "UPDATE episodes SET last_watched=0" + if (episodeId == null) "" else " WHERE id=?",
+            if (episodeId == null) emptyArray<Any>() else arrayOf<Any>(episodeId),
+        )
+        revision.update { it + 1 }
+    }
 
     val library = revision.map { titlesInternal(true) }.flowOn(Dispatchers.IO)
     val updates = revision.map {
@@ -109,7 +229,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                     (options.readEntries && episodesInternal(title.id).any { it.position > 0 || it.watched })
             }.map { title ->
                 VideoBackupEntry(
-                    title = if (options.categories) title else title.copy(categories = emptyList()),
+                    title = if (options.categories) title else title.copy(categories = listOf("Default")),
                     episodes = if (options.chapters) {
                         episodesInternal(title.id).map {
                             if (options.history) {
@@ -117,6 +237,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                             } else {
                                 it.copy(
                                     watchedMillis = 0,
+                                    lastWatched = 0,
                                 )
                             }
                         }
@@ -151,9 +272,14 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                                 entry.title.libraryCategories()
                             ).distinct()
                     } else {
-                        existing?.categories.orEmpty()
+                        existing?.libraryCategories() ?: listOf("Default")
                     },
                 )
+                if (restoreCategories) {
+                    title.libraryCategories().filterNot { it == "Default" }.forEach { name ->
+                        db.execSQL("INSERT OR IGNORE INTO categories(name) VALUES(?)", arrayOf(name))
+                    }
+                }
                 val values = ContentValues().apply {
                     put("source", title.sourceId)
                     put("url", title.url)
@@ -178,6 +304,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                         put("watched", if (episode.watched) 1 else 0)
                         put("watched_ms", episode.watchedMillis.coerceAtLeast(0))
                         put("fetched", episode.fetched)
+                        put("last_watched", episode.lastWatched)
                     }
                     val prior = previous[episode.url]
                     if (prior == null) {
@@ -227,7 +354,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
 
     private fun episodesInternal(titleId: Long): List<VideoEpisode> = readableDatabase.query(
         "episodes",
-        arrayOf("id", "data", "position", "duration", "watched", "fetched", "watched_ms"),
+        arrayOf("id", "data", "position", "duration", "watched", "fetched", "watched_ms", "last_watched"),
         "title_id=?",
         arrayOf(titleId.toString()),
         null,
@@ -244,6 +371,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                         watched = c.getInt(4) != 0,
                         fetched = c.getLong(5),
                         watchedMillis = c.getLong(6),
+                        lastWatched = c.getLong(7),
                     ),
                 )
             }
@@ -286,12 +414,14 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
     ) = withContext(Dispatchers.IO) {
         writableDatabase.execSQL(
             "UPDATE episodes SET position=?, duration=MAX(duration,?), watched=MAX(watched,?), " +
-                "watched_ms=watched_ms+? WHERE id=?",
+                "watched_ms=watched_ms+?, last_watched=CASE WHEN ? > 0 THEN ? ELSE last_watched END WHERE id=?",
             arrayOf(
                 position.coerceAtLeast(0),
                 duration.coerceAtLeast(0),
                 if (watched) 1 else 0,
                 playedMillis.coerceAtLeast(0),
+                playedMillis.coerceAtLeast(0),
+                System.currentTimeMillis(),
                 id,
             ),
         )
@@ -299,6 +429,72 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
     }
 
     suspend fun tracks(titleId: Long): List<VideoTracking> = withContext(Dispatchers.IO) { tracksInternal(titleId) }
+
+    suspend fun migrate(
+        originalId: Long,
+        targetId: Long,
+        copy: Boolean,
+        progress: Boolean,
+        categories: Boolean,
+        tracking: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        require(originalId != targetId)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val original = titlesInternal().first { it.id == originalId }
+            val target = titlesInternal().first { it.id == targetId }
+            val updated = target.copy(
+                favorite = true,
+                categories = if (categories) {
+                    (target.categories + original.libraryCategories()).distinct()
+                } else {
+                    target.categories
+                },
+            )
+            db.execSQL(
+                "UPDATE titles SET data=?, favorite=1 WHERE id=?",
+                arrayOf<Any>(json.encodeToString(updated), targetId),
+            )
+            if (progress) {
+                val previous = episodesInternal(originalId)
+                episodesInternal(targetId).forEach { episode ->
+                    val match = migrationEpisodeMatch(episode, previous) ?: return@forEach
+                    val merged = migrationEpisodeProgress(episode, match)
+                    db.execSQL(
+                        "UPDATE episodes SET position=?, duration=?, watched=?, watched_ms=?, last_watched=? WHERE id=?",
+                        arrayOf<Any>(
+                            merged.position,
+                            merged.duration,
+                            if (merged.watched) 1 else 0,
+                            merged.watchedMillis,
+                            merged.lastWatched,
+                            episode.id,
+                        ),
+                    )
+                }
+            }
+            if (tracking) {
+                tracksInternal(originalId).forEach { track ->
+                    db.insertWithOnConflict(
+                        "tracking",
+                        null,
+                        ContentValues().apply {
+                            put("title_id", targetId)
+                            put("tracker", track.trackerId)
+                            put("data", json.encodeToString(track.copy(titleId = targetId)))
+                        },
+                        SQLiteDatabase.CONFLICT_IGNORE,
+                    )
+                }
+            }
+            if (!copy) db.execSQL("UPDATE titles SET favorite=0 WHERE id=?", arrayOf(originalId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        revision.update { it + 1 }
+    }
 
     suspend fun markWatched(titleIds: Set<Long>, watched: Boolean) = withContext(Dispatchers.IO) {
         val db = writableDatabase

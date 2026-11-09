@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -137,7 +136,7 @@ private fun VideoUpdatesContent() {
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (busy) item { CircularProgressIndicator(Modifier.padding(16.dp)) }
-            error?.let { item { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }
+            item { VideoErrorToast(error) }
             val visibleUpdates = updates.filter { selectedSources.isEmpty() || it.title.sourceId in selectedSources }
             if (visibleUpdates.isEmpty()) {
                 item {

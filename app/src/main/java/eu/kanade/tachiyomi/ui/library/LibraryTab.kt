@@ -234,7 +234,7 @@ data object LibraryTab : Tab {
                     onDismissRequest = onDismissRequest,
                     onEditCategories = {
                         viewModel.clearSelection()
-                        navigator.push(CategoryScreen())
+                        navigator.push(CategoryScreen(initialTab = 1))
                     },
                     onConfirm = { include, exclude ->
                         viewModel.clearSelection()

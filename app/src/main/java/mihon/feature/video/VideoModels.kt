@@ -130,6 +130,7 @@ data class VideoEpisode(
     val watchedMillis: Long = 0,
     val watched: Boolean = false,
     val fetched: Long = 0,
+    val lastWatched: Long = 0,
 ) {
     fun toSource() = SEpisode.create().also {
         it.url = url
@@ -165,14 +166,20 @@ data class VideoTracking(
 
 data class VideoUpdate(val title: VideoTitle, val episode: VideoEpisode)
 
-internal val videoCategories = listOf("Default", "Anime", "Movie/Series", "18+")
+internal fun VideoTitle.legacyLibraryCategories(): List<String> = copy(
+    categories = categories.map {
+        when (it) {
+            "Movies", "TV" -> "Movie/Series"
+            else -> it
+        }
+    },
+).libraryCategories()
 
-internal fun VideoTitle.libraryCategories(): List<String> = categories.map {
-    when (it) {
-        "Movies", "TV" -> "Movie/Series"
-        else -> it
-    }
-}.filter { it in videoCategories }.distinct().ifEmpty {
+internal fun VideoTitle.libraryCategories(): List<String> = categories.filter {
+    it.isNotBlank()
+}.distinct().let { values ->
+    values.filterNot { it == "Default" }.ifEmpty { values }
+}.ifEmpty {
     listOf(
         when (kind) {
             VideoKind.DEFAULT -> "Default"
@@ -182,6 +189,16 @@ internal fun VideoTitle.libraryCategories(): List<String> = categories.map {
         },
     )
 }
+
+data class VideoHistoryEntry(val title: VideoTitle, val episode: VideoEpisode)
+
+data class VideoStatistics(
+    val titles: Int = 0,
+    val episodes: Int = 0,
+    val watched: Int = 0,
+    val watchedMillis: Long = 0,
+    val completedTitles: Int = 0,
+)
 
 private val seasonPattern =
     Regex("""\b(?:season\s*|s)(\d+(?:\.\d+)?)\b|\bs(\d+)e\d+|\b(\d+)x\d+""", RegexOption.IGNORE_CASE)
@@ -218,3 +235,15 @@ internal fun adjacentVideoEpisode(episodes: List<VideoEpisode>, currentId: Long,
     val index = ordered.indexOfFirst { it.id == currentId }
     return if (index < 0) null else ordered.getOrNull(index + direction)
 }
+
+internal fun migrationEpisodeMatch(target: VideoEpisode, previous: List<VideoEpisode>): VideoEpisode? {
+    val sameName = previous.filter { it.name.equals(target.name, true) }
+    if (sameName.size == 1) return sameName.single()
+    if (target.number < 0) return null
+    val season = seasonPattern.numberIn(target.name)
+    return previous.filter { it.number == target.number && seasonPattern.numberIn(it.name) == season }.singleOrNull()
+}
+
+/** Resume/completion migrate; actual viewing time and history stay with the episode that was played. */
+internal fun migrationEpisodeProgress(target: VideoEpisode, previous: VideoEpisode): VideoEpisode =
+    mergeVideoEpisode(target, previous).copy(watchedMillis = target.watchedMillis, lastWatched = target.lastWatched)

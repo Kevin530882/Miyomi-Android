@@ -22,6 +22,7 @@ import mihon.app.di.appGraph
 import mihon.data.dalvik.DelegateLastClassLoaderCompat
 import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
+import mihon.feature.extensions.CompiledComicExtensions
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.io.IOException
@@ -96,6 +97,7 @@ internal object ExtensionLoader {
     }
 
     fun uninstallPrivateExtension(context: Context, pkgName: String) {
+        CompiledComicExtensions.uninstall(context, pkgName)
         File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION").delete()
     }
 
@@ -164,11 +166,9 @@ internal object ExtensionLoader {
             }
             .toList()
 
-        if (extPkgs.isEmpty()) return emptyList()
-
         // Load each extension concurrently and wait for completion
         return withContext(Dispatchers.IO) {
-            extPkgs
+            val apks = extPkgs
                 .map {
                     async {
                         loadExtensionCatching(
@@ -183,6 +183,8 @@ internal object ExtensionLoader {
                     }
                 }
                 .awaitAll()
+            (apks + CompiledComicExtensions.load(context, stores, alreadyLoaded))
+                .groupBy { it.pkgName }.values.map { versions -> versions.maxBy { it.versionCode } }
         }
     }
 
@@ -191,6 +193,20 @@ internal object ExtensionLoader {
      * contains the required feature flag before trying to load it.
      */
     suspend fun loadExtensionFromPkgName(context: Context, pkgName: String): Extension.Installed? {
+        val compiled = CompiledComicExtensions.load(
+            context,
+            context.appGraph.extensionStoreRepository.getAll(),
+            emptyMap(),
+        )
+            .firstOrNull { it.pkgName == pkgName }
+        if (compiled != null && (
+                getExtensionPackageInfoFromPkgName(context, pkgName)?.let {
+                    PackageInfoCompat.getLongVersionCode(it) <= compiled.versionCode
+                } != false
+                )
+        ) {
+            return compiled
+        }
         val extensionPackage = getExtensionInfoFromPkgName(context, pkgName)
         if (extensionPackage == null) {
             logcat(LogPriority.ERROR) { "Extension package is not found ($pkgName)" }

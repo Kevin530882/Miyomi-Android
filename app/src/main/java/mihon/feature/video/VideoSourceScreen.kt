@@ -16,7 +16,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,9 +41,9 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.library.components.LazyLibraryGrid
 import eu.kanade.presentation.util.Screen
+import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -62,7 +61,8 @@ data class VideoSourceScreen(
 ) : Screen() {
     @Composable
     override fun Content() {
-        val graph = LocalContext.current.appGraph
+        val context = LocalContext.current
+        val graph = context.appGraph
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         var query by rememberSaveable { mutableStateOf("") }
@@ -97,6 +97,7 @@ data class VideoSourceScreen(
         var hasMore by remember(catalog) { mutableStateOf(!(searching && requestedQuery.isBlank())) }
         var busy by remember(catalog) { mutableStateOf(true) }
         var error by remember(catalog) { mutableStateOf<String?>(null) }
+        VideoErrorToast(error)
         var retry by remember(catalog) { mutableIntStateOf(0) }
         fun search() {
             keyboard?.hide()
@@ -196,7 +197,7 @@ data class VideoSourceScreen(
                 }
                 items(titles, key = { it.url }) { title ->
                     VideoGridItem(title) {
-                        scope.launch {
+                        scope.launchUiAction(context) {
                             val saved = graph.videoStore.find(sourceId, title.url) ?: graph.videoStore.save(title)
                             navigator.push(VideoDetailsScreen(saved.id))
                         }
@@ -206,7 +207,6 @@ data class VideoSourceScreen(
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         if (busy) CircularProgressIndicator()
                         error?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error)
                             TextButton(onClick = { retry++ }) { Text("Retry") }
                         }
                         if (!busy && !hasMore && titles.isEmpty()) Text("No matching videos")

@@ -18,6 +18,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.preferenceKey
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import kotlin.coroutines.cancellation.CancellationException
@@ -70,10 +71,11 @@ class VideoPreferencesFragment : PreferenceFragmentCompat() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                requireContext().toast("Unable to open source settings. Update the extension and try again.")
                 preferenceScreen.addPreference(
                     androidx.preference.Preference(requireContext()).apply {
                         title = "Video source unavailable"
-                        summary = e.message
+                        summary = "Update or reinstall this source extension and try again."
                         isSelectable = false
                     },
                 )

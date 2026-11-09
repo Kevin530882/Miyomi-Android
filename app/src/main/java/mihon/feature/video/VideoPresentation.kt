@@ -6,7 +6,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,11 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,6 +112,9 @@ internal fun VideoCategoryDialog(
     showRemoveAction: Boolean = true,
     save: (VideoTitle) -> Unit,
 ) {
+    val availableCategories by LocalContext.current.appGraph.videoStore.categories.collectAsStateWithLifecycle(
+        listOf("Default"),
+    )
     var selected by remember(title.id) {
         mutableStateOf(if (title.favorite) title.libraryCategories().toSet() else emptySet())
     }
@@ -127,7 +127,7 @@ internal fun VideoCategoryDialog(
                     "Select categories, or leave unchecked to save in Default.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                videoCategories.forEach { category ->
+                availableCategories.filterNot { it == "Default" }.forEach { category ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                             value = category in selected,
@@ -158,7 +158,7 @@ internal fun VideoCategoryDialog(
                 save(
                     title.copy(
                         favorite = true,
-                        categories = videoCategories.filter {
+                        categories = availableCategories.filterNot { it == "Default" }.filter {
                             it in
                                 selected
                         }.ifEmpty { listOf("Default") },
