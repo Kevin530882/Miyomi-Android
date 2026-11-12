@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -85,6 +86,11 @@ fun DuplicateMangaDialog(
     onOpenManga: (manga: Manga) -> Unit,
     onMigrate: (manga: Manga) -> Unit,
     modifier: Modifier = Modifier,
+    sourceProvider: (suspend (Manga) -> Source)? = null,
+    coverContent: (@Composable (Manga, Modifier) -> Unit)? = null,
+    countLabel: (@Composable (Int) -> String)? = null,
+    dismissOnConfirm: Boolean = true,
+    sourceMissing: ((Manga) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val sourceManager = remember { context.appGraph.sourceManager }
@@ -128,7 +134,10 @@ fun DuplicateMangaDialog(
                 ) {
                     DuplicateMangaListItem(
                         duplicate = it,
-                        getSource = { sourceManager.getOrStub(it.manga.source) },
+                        getSource = { sourceProvider?.invoke(it.manga) ?: sourceManager.getOrStub(it.manga.source) },
+                        coverContent = coverContent,
+                        countLabel = countLabel,
+                        sourceMissing = sourceMissing,
                         onMigrate = { onMigrate(it.manga) },
                         onDismissRequest = onDismissRequest,
                         onOpenManga = { onOpenManga(it.manga) },
@@ -143,7 +152,7 @@ fun DuplicateMangaDialog(
                     title = stringResource(MR.strings.action_add_anyway),
                     icon = MaterialSymbols.Rounded.Add,
                     onPreferenceClick = {
-                        onDismissRequest()
+                        if (dismissOnConfirm) onDismissRequest()
                         onConfirm()
                     },
                     modifier = Modifier.clip(CircleShape),
@@ -176,6 +185,9 @@ private fun DuplicateMangaListItem(
     onDismissRequest: () -> Unit,
     onOpenManga: () -> Unit,
     onMigrate: () -> Unit,
+    coverContent: (@Composable (Manga, Modifier) -> Unit)? = null,
+    countLabel: (@Composable (Int) -> String)? = null,
+    sourceMissing: ((Manga) -> Boolean)? = null,
 ) {
     val source by produceState<Source?>(initialValue = null) { value = getSource() }
     val manga = duplicate.manga
@@ -194,13 +206,19 @@ private fun DuplicateMangaListItem(
             .padding(MaterialTheme.padding.small),
     ) {
         Box {
-            MangaCover.Book(
-                data = ImageRequest.Builder(LocalContext.current)
-                    .data(manga)
-                    .crossfade(true)
-                    .build(),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (coverContent !=
+                null
+            ) {
+                coverContent(manga, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+            } else {
+                MangaCover.Book(
+                    data = ImageRequest.Builder(LocalContext.current)
+                        .data(manga)
+                        .crossfade(true)
+                        .build(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             BadgeGroup(
                 modifier = Modifier
                     .padding(4.dp)
@@ -209,7 +227,7 @@ private fun DuplicateMangaListItem(
                 Badge(
                     color = MaterialTheme.colorScheme.secondary,
                     textColor = MaterialTheme.colorScheme.onSecondary,
-                    text = pluralStringResource(
+                    text = countLabel?.invoke(duplicate.chapterCount.toInt()) ?: pluralStringResource(
                         MR.plurals.manga_num_chapters,
                         duplicate.chapterCount.toInt(),
                         duplicate.chapterCount,
@@ -270,7 +288,7 @@ private fun DuplicateMangaListItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
-            if (source is StubSource) {
+            if (sourceMissing?.invoke(manga) ?: (source is StubSource)) {
                 Icon(
                     imageVector = MaterialSymbols.RoundedFilled.Warning,
                     contentDescription = null,

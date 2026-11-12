@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ fun SourcesScreen(
     onClickItem: (Source, Listing) -> Unit,
     onClickPin: (Source) -> Unit,
     onLongClickItem: (Source) -> Unit,
+    sourceIcon: (@Composable (Source) -> Unit)? = null,
 ) {
     when {
         state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
@@ -84,6 +86,7 @@ fun SourcesScreen(
                             onClickItem = onClickItem,
                             onLongClickItem = onLongClickItem,
                             onClickPin = onClickPin,
+                            sourceIcon = sourceIcon,
                         )
                     }
                 }
@@ -113,10 +116,20 @@ private fun SourceItem(
     onLongClickItem: (Source) -> Unit,
     onClickPin: (Source) -> Unit,
     modifier: Modifier = Modifier,
+    sourceIcon: (@Composable (Source) -> Unit)? = null,
 ) {
     BaseSourceItem(
         modifier = modifier,
         source = source,
+        icon = {
+            if (sourceIcon !=
+                null
+            ) {
+                sourceIcon(source)
+            } else {
+                eu.kanade.presentation.browse.components.SourceIcon(source, Modifier.size(48.dp))
+            }
+        },
         onClickItem = { onClickItem(source, Listing.Popular) },
         onLongClickItem = { onLongClickItem(source) },
         action = {

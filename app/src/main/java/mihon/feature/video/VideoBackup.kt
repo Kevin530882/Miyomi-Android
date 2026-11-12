@@ -87,6 +87,7 @@ internal fun mergeVideoEpisode(existing: VideoEpisode?, restored: VideoEpisode):
         position = if (restored.watchedMillis >= existing.watchedMillis) restored.position else existing.position,
         duration = maxOf(existing.duration, restored.duration),
         watched = existing.watched || restored.watched,
+        bookmark = existing.bookmark || restored.bookmark,
         watchedMillis = maxOf(existing.watchedMillis, restored.watchedMillis),
         fetched = maxOf(existing.fetched, restored.fetched),
         lastWatched = maxOf(existing.lastWatched, restored.lastWatched),

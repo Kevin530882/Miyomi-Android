@@ -52,6 +52,7 @@ data class VideoTitle(
     val catalogCover: String? = null,
     val categories: List<String> = emptyList(),
     val customCoverVersion: Long = 0,
+    val notes: String = "",
 ) {
     // Legacy detail parsers return metadata only; url/title may be uninitialized.
     // The catalogue URL remains the identity used for episode requests and saved progress.
@@ -131,6 +132,7 @@ data class VideoEpisode(
     val watched: Boolean = false,
     val fetched: Long = 0,
     val lastWatched: Long = 0,
+    val bookmark: Boolean = false,
 ) {
     fun toSource() = SEpisode.create().also {
         it.url = url
@@ -190,7 +192,7 @@ internal fun VideoTitle.libraryCategories(): List<String> = categories.filter {
     )
 }
 
-data class VideoHistoryEntry(val title: VideoTitle, val episode: VideoEpisode)
+data class VideoHistoryEntry(val title: VideoTitle, val episode: VideoEpisode, val episodeCount: Int = 0)
 
 data class VideoStatistics(
     val titles: Int = 0,
@@ -211,8 +213,10 @@ private val episodePattern =
 private fun Regex.numberIn(name: String): Double? = find(name)?.groupValues?.drop(1)
     ?.firstNotNullOfOrNull { it.toDoubleOrNull() }
 
-internal fun orderedVideoSeasons(seasons: List<VideoTitle>) = seasons.sortedBy {
-    it.seasonNumber.takeIf { number -> number >= 0 } ?: seasonPattern.numberIn(it.title) ?: Double.MAX_VALUE
+internal fun orderedVideoSeasons(seasons: List<VideoTitle>): List<VideoTitle> = seasons.sortedBy {
+    val number: Double =
+        it.seasonNumber.takeIf { number -> number >= 0 } ?: seasonPattern.numberIn(it.title) ?: Double.MAX_VALUE
+    number
 }
 
 internal fun orderedVideoEpisodes(episodes: List<VideoEpisode>) = episodes.sortedWith(

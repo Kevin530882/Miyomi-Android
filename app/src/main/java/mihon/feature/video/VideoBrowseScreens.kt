@@ -2,66 +2,65 @@ package mihon.feature.video
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import eu.kanade.presentation.browse.components.BaseBrowseItem
+import coil3.compose.AsyncImage
+import eu.kanade.presentation.browse.ExtensionScreen
+import eu.kanade.presentation.browse.SourceOptionsDialog
+import eu.kanade.presentation.browse.SourceUiModel
+import eu.kanade.presentation.browse.SourcesScreen
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
+import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsViewModel
+import eu.kanade.tachiyomi.ui.browse.source.SourcesViewModel
+import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel.Listing
+import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.system.LocaleHelper
-import eu.kanade.tachiyomi.util.system.openInBrowser
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.FilterList
-import mihon.icons.materialsymbols.rounded.Keep
-import mihon.icons.materialsymbols.rounded.Public
-import mihon.icons.materialsymbols.rounded.Settings
 import mihon.icons.materialsymbols.rounded.TravelExplore
-import mihon.icons.materialsymbols.roundedfilled.Keep
+import tachiyomi.domain.source.model.Pins
+import tachiyomi.domain.source.model.Source
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.TabText
 import tachiyomi.presentation.core.i18n.stringResource
-import kotlin.coroutines.cancellation.CancellationException
 
 @Composable
-fun videoBrowseTab(): TabContent {
+fun videoBrowseTab(searchQuery: String?): TabContent {
     val context = LocalContext.current
     val manager = context.appGraph.videoExtensions
     val navigator = LocalNavigator.currentOrThrow
+    LaunchedEffect(Unit) { manager.refresh() }
     val pager = androidx.compose.foundation.pager.rememberPagerState { 3 }
     val available by manager.available.collectAsStateWithLifecycle()
     val installed by manager.installed.collectAsStateWithLifecycle()
@@ -69,19 +68,10 @@ fun videoBrowseTab(): TabContent {
         available.any { it.pkgName == extension.pkg && it.versionCode > extension.versionCode }
     }.takeIf { it > 0 }
     var refreshError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(manager) {
-        try {
-            manager.refresh()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            refreshError = e.message
-        }
-    }
     return TabContent(
         titleRes = MR.strings.label_videos,
         badgeNumber = updates,
-        searchEnabled = false,
+        searchEnabled = pager.currentPage == 1,
         actions = buildList {
             if (pager.currentPage == 0) {
                 add(
@@ -113,13 +103,16 @@ fun videoBrowseTab(): TabContent {
                         })
                     }
             }
-            androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f)) { page ->
+            HorizontalPager(pager, Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
                 if (page ==
                     0
                 ) {
                     VideoSourcesContent(padding)
                 } else if (page == 1) {
-                    VideoExtensionsContent(padding, refreshError) { refreshError = null }
+                    VideoExtensionsContent(padding, searchQuery.orEmpty(), refreshError) {
+                        refreshError =
+                            null
+                    }
                 } else {
                     VideoMigrationContent(padding)
                 }
@@ -135,282 +128,245 @@ private fun VideoSourcesContent(padding: PaddingValues) {
     val installed by manager.installed.collectAsStateWithLifecycle()
     val pinned by manager.pinnedSources.collectAsStateWithLifecycle()
     val hidden by manager.hiddenSources.collectAsStateWithLifecycle()
+    val lastUsed by manager.lastUsedSource.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.currentOrThrow
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        try {
-            manager.loadInstalled()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message
+    var selectedSource by remember { mutableStateOf<Source?>(null) }
+    LaunchedEffect(Unit) { manager.loadInstalled() }
+    val sources = installed.filter { it.error == null }.flatMap { it.sources }.distinctBy { it.id }
+        .filter { it.id !in hidden }.sortedWith(compareBy({ it.lang }, { it.name.lowercase() }))
+        .map {
+            Source(
+                it.id,
+                it.lang,
+                it.name,
+                it.supportsLatest,
+                false,
+                pin = if (it.id in pinned) Pins.pinned else Pins.unpinned,
+            )
+        }
+    val grouped = sources.groupBy {
+        if (it.id in
+            pinned
+        ) {
+            "pinned"
+        } else {
+            it.lang
+        }
+    }.toSortedMap(compareBy<String> { it != "pinned" }.thenBy { it.isEmpty() }.thenBy { it })
+    val items = buildList<SourceUiModel> {
+        sources.firstOrNull { it.id == lastUsed }?.let {
+            add(SourceUiModel.Header("last_used"))
+            add(SourceUiModel.Item(it.copy(isUsedLast = true)))
+        }
+        grouped.forEach { (language, group) ->
+            add(SourceUiModel.Header(language))
+            addAll(group.map { SourceUiModel.Item(it) })
         }
     }
-    val sources = installed.filter { it.error == null }.flatMap { it.sources }.distinctBy { it.id }
-        .filter { it.id !in hidden }
-        .sortedWith(compareBy({ it.id !in pinned }, { it.lang }, { it.name.lowercase() }))
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-        item { VideoErrorToast(error) }
-        if (sources.isEmpty()) {
-            item { Text(stringResource(R.string.video_sources_empty), Modifier.padding(16.dp)) }
-        }
-        sources.groupBy { if (it.id in pinned) "pinned" else it.lang }.forEach { (language, group) ->
-            item(key = "header:$language") {
-                Text(
-                    if (language == "pinned") {
-                        stringResource(MR.strings.pinned_sources)
-                    } else {
-                        LocaleHelper.getSourceDisplayName(language, context)
-                    },
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
-            items(group, key = { it.id }) { source ->
-                BaseBrowseItem(
-                    onClickItem = { navigator.push(VideoSourceScreen(source.id)) },
-                    onLongClickItem = { manager.togglePin(source.id) },
-                    icon = {
-                        VideoExtensionLogo(
-                            installed.firstOrNull { extension ->
-                                extension.sources.any {
-                                    it.id ==
-                                        source.id
-                                }
-                            }?.icon,
-                        )
-                    },
-                    content = {
-                        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                            Text(
-                                source.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                LocaleHelper.getSourceDisplayName(source.lang, context),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    },
-                    action = {
-                        if (source.supportsLatest) {
-                            TextButton(onClick = {
-                                navigator.push(VideoSourceScreen(source.id, startWithLatest = true))
-                            }) {
-                                Text(stringResource(MR.strings.latest))
-                            }
-                        }
-                        IconButton(onClick = { manager.togglePin(source.id) }) {
-                            Icon(
-                                if (source.id in pinned) {
-                                    MaterialSymbols.RoundedFilled.Keep
-                                } else {
-                                    MaterialSymbols.Rounded.Keep
-                                },
-                                stringResource(R.string.video_pin_source),
-                            )
-                        }
-                    },
-                )
-            }
-        }
+    SourcesScreen(
+        state = SourcesViewModel.State(isLoading = false, items = items),
+        contentPadding = padding,
+        onClickItem = { source, listing ->
+            manager.recordSourceUsed(source.id)
+            navigator.push(VideoSourceScreen(source.id, startWithLatest = listing == Listing.Latest))
+        },
+        onClickPin = { manager.togglePin(it.id) },
+        onLongClickItem = { selectedSource = it },
+        sourceIcon = { source ->
+            VideoExtensionLogo(
+                installed.firstOrNull { extension ->
+                    extension.sources.any {
+                        it.id ==
+                            source.id
+                    }
+                }?.icon,
+            )
+        },
+    )
+    selectedSource?.let { source ->
+        SourceOptionsDialog(
+            source,
+            onClickPin = {
+                manager.togglePin(source.id)
+                selectedSource = null
+            },
+            onClickDisable = {
+                manager.toggleSource(source.id)
+                selectedSource = null
+            },
+            onDismiss = { selectedSource = null },
+        )
     }
 }
 
 @Composable
 private fun VideoExtensionsContent(
     padding: PaddingValues,
+    query: String,
     refreshError: String?,
     clearRefreshError: () -> Unit,
 ) {
     val context = LocalContext.current
     val manager = context.appGraph.videoExtensions
+    val navigator = LocalNavigator.currentOrThrow
     val scope = rememberCoroutineScope()
-    val repositories by manager.repositories.collectAsStateWithLifecycle()
     val available by manager.available.collectAsStateWithLifecycle()
+    val catalog by manager.catalogState.collectAsStateWithLifecycle()
     val installed by manager.installed.collectAsStateWithLifecycle()
     val errors by manager.errors.collectAsStateWithLifecycle()
-    val hidden by manager.hiddenSources.collectAsStateWithLifecycle()
-    var query by rememberSaveable { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    fun runAction(action: suspend () -> Unit) {
-        scope.launchUiAction(context) {
-            busy = true
-            error = null
-            clearRefreshError()
+    var installing by remember { mutableStateOf<String?>(null) }
+    var installJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var uninstall by remember { mutableStateOf<Extension.Installed?>(null) }
+    fun installAll(extensions: List<Extension.Available>) {
+        if (installJob?.isActive == true) return
+        installJob = scope.launchUiAction(context) {
             try {
-                action()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.message ?: "Video extension operation failed"
+                extensions.forEach { extension ->
+                    installing = extension.pkgName
+                    manager.install(extension)
+                }
             } finally {
-                busy = false
+                installing = null
             }
         }
     }
-    LaunchedEffect(Unit) { runAction { manager.refresh() } }
-    VideoErrorToast(error ?: refreshError ?: errors.firstOrNull())
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            query,
-            { query = it },
-            Modifier.fillMaxWidth().padding(12.dp),
-            label = { Text("Search extensions") },
-            singleLine = true,
-        )
-        PullToRefreshBox(
-            isRefreshing = busy,
-            onRefresh = { if (!busy) runAction { manager.refresh() } },
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-                item {
-                    if (repositories.isEmpty()) {
-                        Text(stringResource(R.string.video_repositories_hint), Modifier.padding(16.dp))
-                    }
-                }
-                item {
-                    Text(
-                        stringResource(MR.strings.ext_installed),
-                        Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                }
-                items(
-                    installed.filter {
-                        it.name.contains(query, true)
-                    },
-                    key = { "installed:${it.pkg}" },
-                ) { extension ->
-                    VideoInstalledExtensionRow(extension, available, busy) { update ->
-                        runAction { manager.install(update) }
-                    }
-                }
-
-                item {
-                    Text(
-                        stringResource(R.string.video_available_extensions),
-                        Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                }
-                available.filter { candidate -> installed.none { it.pkg == candidate.pkgName } }
-                    .filter {
-                        (it.name.contains(query, true) || it.lang.contains(query, true)) &&
-                            (it.sources.isEmpty() || it.sources.any { source -> source.id !in hidden })
-                    }
-                    .sortedWith(compareBy({ it.lang }, { it.name.lowercase() }))
-                    .groupBy { it.lang }.forEach { (lang, extensions) ->
-                        item(key = "language:$lang") {
-                            Text(
-                                LocaleHelper.getSourceDisplayName(lang, LocalContext.current),
-                                Modifier.padding(16.dp),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                        }
-                        items(extensions, key = { "${it.store.indexUrl}:${it.pkgName}" }) { extension ->
-                            VideoAvailableExtensionRow(extension, busy) { runAction { manager.install(extension) } }
-                        }
-                    }
-            }
+    fun install(extension: Extension.Available) = installAll(listOf(extension))
+    fun requestUninstall(extension: Extension.Installed) {
+        if (extension.isShared) {
+            context.startActivity(
+                android.content.Intent(
+                    android.content.Intent.ACTION_DELETE,
+                    android.net.Uri.parse("package:${extension.pkgName}"),
+                ),
+            )
+        } else {
+            uninstall = extension
         }
+    }
+    val predicate = remember(query, installed) {
+        eu.kanade.domain.extension.interactor.extensionSearchQueryPredicate(query) { source ->
+            (installed.flatMap { it.sources }.firstOrNull { it.id == source.id } as? AnimeHttpSource)?.baseUrl
+        }
+    }
+    fun item(extension: Extension) = ExtensionUiModel.Item(
+        extension,
+        if (extension.pkgName == installing) InstallStep.Installing else InstallStep.Idle,
+    )
+    val adapted = installed.map { extension ->
+        val update = available.firstOrNull { it.pkgName == extension.pkg }
+        if (extension.error == null) {
+            Extension.Loaded(
+                name = extension.name, pkgName = extension.pkg, versionName = extension.versionName,
+                versionCode = extension.versionCode, libVersion = extension.libVersion,
+                lang = extension.sources.map {
+                    it.lang
+                }.distinct().singleOrNull().orEmpty(),
+                contentWarning = extension.contentWarning,
+                isShared = !extension.private, signatures = extension.signatures, pkgFactory = null,
+                sources = extension.sources.map { StubSource(it.id, it.lang, it.name) },
+                hasUpdate = update != null && update.versionCode > extension.versionCode, store = update?.store,
+            )
+        } else {
+            Extension.NotLoaded(
+                name = extension.name,
+                pkgName = extension.pkg,
+                versionName = extension.versionName,
+                versionCode = extension.versionCode,
+                libVersion = extension.libVersion,
+                isShared = !extension.private,
+                contentWarning = extension.contentWarning,
+                signatures = extension.signatures, store = update?.store,
+                hasUpdate =
+                update != null && update.versionCode > extension.versionCode,
+                reason = Extension.NotLoaded.Reason.Failed(extension.error, ""),
+            )
+        }
+    }
+    val groups = buildMap<ExtensionUiModel.Header, List<ExtensionUiModel.Item>> {
+        val updates = adapted.filter { it.hasUpdate }.filter(predicate)
+        if (updates.isNotEmpty()) {
+            put(
+                ExtensionUiModel.Header.Resource(MR.strings.ext_updates_pending),
+                updates.map(::item),
+            )
+        }
+        val failed = adapted.filterIsInstance<Extension.NotLoaded>().filterNot { it.hasUpdate }.filter(predicate)
+        if (failed.isNotEmpty()) put(ExtensionUiModel.Header.Resource(MR.strings.ext_not_loaded), failed.map(::item))
+        val loaded = adapted.filterIsInstance<Extension.Loaded>().filterNot { it.hasUpdate }.filter(predicate)
+        if (loaded.isNotEmpty()) put(ExtensionUiModel.Header.Resource(MR.strings.ext_installed), loaded.map(::item))
+        available.filter { candidate -> installed.none { it.pkg == candidate.pkgName } }.filter(predicate)
+            .groupBy { it.lang }.toSortedMap(LocaleHelper.comparator).forEach { (language, group) ->
+                put(
+                    ExtensionUiModel.Header.Text(LocaleHelper.getSourceDisplayName(language, context)),
+                    group.map(::item),
+                )
+            }
+    }
+    VideoErrorToast(refreshError ?: errors.firstOrNull())
+    ExtensionScreen(
+        state = ExtensionsViewModel.State(
+            isLoading = false,
+            isRefreshing = catalog.loading,
+            items = groups,
+            updates = adapted.count {
+                it.hasUpdate
+            },
+            installer = context.appGraph.basePreferences.extensionInstaller.get(),
+            searchQuery = query,
+        ),
+        contentPadding = padding, searchQuery = query,
+        onLongClickItem = { extension ->
+            when (extension) {
+                is Extension.Available -> install(extension)
+                is Extension.Installed -> requestUninstall(extension)
+            }
+        },
+        onClickItemCancel = { installJob?.cancel() },
+        onOpenWebView = { extension ->
+            extension.sources.firstOrNull()?.baseUrl?.let {
+                navigator.push(WebViewScreen(url = it, initialTitle = extension.name))
+            }
+        },
+        onInstallExtension = ::install,
+        onUninstallExtension = ::requestUninstall,
+        onUpdateExtension = { extension -> available.firstOrNull { it.pkgName == extension.pkgName }?.let(::install) },
+        onTrustExtension = { navigator.push(VideoExtensionDetailsScreen(it.pkgName)) },
+        onOpenExtension = { navigator.push(VideoExtensionDetailsScreen(it.pkgName)) },
+        onClickUpdateAll = {
+            installAll(
+                adapted.filter { it.hasUpdate }.mapNotNull { extension ->
+                    available.firstOrNull {
+                        it.pkgName ==
+                            extension.pkgName
+                    }
+                },
+            )
+        },
+        onRefresh = {
+            clearRefreshError()
+            scope.launchUiAction(context) { manager.refresh() }
+        },
+        onOpenStores = { navigator.push(VideoRepositoriesScreen) },
+        onOpenNotLoaded = { navigator.push(VideoExtensionDetailsScreen(it.pkgName)) },
+        iconProvider = { extension, modifier ->
+            val model =
+                installed.firstOrNull { it.pkg == extension.pkgName }?.icon
+                    ?: (extension as? Extension.Available)?.iconUrl
+            val fallback = painterResource(R.mipmap.ic_default_source)
+            AsyncImage(model, null, modifier, placeholder = fallback, error = fallback)
+        },
+    )
+    uninstall?.let { extension ->
+        eu.kanade.tachiyomi.ui.browse.extension.ExtensionUninstallConfirmation(
+            extensionName = extension.name,
+            onClickConfirm = { scope.launchUiAction(context) { manager.uninstall(extension.pkgName) } },
+            onDismissRequest = { uninstall = null },
+        )
     }
 }
 
 @Composable
 private fun VideoExtensionLogo(model: Any?) {
     val fallback = painterResource(R.mipmap.ic_default_source)
-    coil3.compose.AsyncImage(model, null, Modifier.size(40.dp), placeholder = fallback, error = fallback)
-}
-
-@Composable
-private fun VideoInstalledExtensionRow(
-    extension: InstalledVideoExtension,
-    available: List<eu.kanade.tachiyomi.extension.model.Extension.Available>,
-    busy: Boolean,
-    install: (eu.kanade.tachiyomi.extension.model.Extension.Available) -> Unit,
-) {
-    val context = LocalContext.current
-    val navigator = LocalNavigator.currentOrThrow
-    val update = available.firstOrNull { it.pkgName == extension.pkg && it.versionCode > extension.versionCode }
-    BaseBrowseItem(
-        onClickItem = { navigator.push(VideoExtensionDetailsScreen(extension.pkg)) },
-        icon = { VideoExtensionLogo(extension.icon) },
-        content = {
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(
-                    extension.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                available.firstOrNull { it.pkgName == extension.pkg }?.store?.name?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                    if (extension.error == null) "Version ${extension.versionCode}" else "Extension unavailable",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        },
-        action = {
-            Row {
-                if (update != null) {
-                    TextButton(enabled = !busy, onClick = { install(update) }) {
-                        Text(stringResource(MR.strings.ext_update))
-                    }
-                }
-                IconButton(onClick = { navigator.push(VideoExtensionDetailsScreen(extension.pkg)) }) {
-                    Icon(MaterialSymbols.Rounded.Settings, "Extension settings")
-                }
-                val website = extension.sources.filterIsInstance<AnimeHttpSource>().firstOrNull()?.baseUrl
-                if (!website.isNullOrBlank()) {
-                    IconButton(onClick = { context.openInBrowser(website) }) {
-                        Icon(MaterialSymbols.Rounded.Public, "Source website")
-                    }
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun VideoAvailableExtensionRow(
-    extension: eu.kanade.tachiyomi.extension.model.Extension.Available,
-    busy: Boolean,
-    install: () -> Unit,
-) {
-    val context = LocalContext.current
-    BaseBrowseItem(
-        onClickItem = { if (!busy) install() },
-        icon = { VideoExtensionLogo(extension.iconUrl) },
-        content = {
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(
-                    extension.name.substringAfter("Aniyomi: "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(extension.store.name, style = MaterialTheme.typography.bodySmall)
-                Text("${extension.versionName} - ${extension.lang}", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        action = {
-            Row {
-                extension.sources.firstOrNull { it.baseUrl.isNotBlank() }?.baseUrl?.let { website ->
-                    IconButton(onClick = { context.openInBrowser(website) }) {
-                        Icon(MaterialSymbols.Rounded.Public, "Source website")
-                    }
-                }
-                IconButton(enabled = !busy, onClick = install) {
-                    Icon(MaterialSymbols.Rounded.Download, stringResource(MR.strings.ext_install))
-                }
-            }
-        },
-    )
+    AsyncImage(model, null, Modifier.size(48.dp), placeholder = fallback, error = fallback)
 }

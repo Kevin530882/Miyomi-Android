@@ -32,6 +32,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,6 +70,7 @@ internal data class VideoDownloadMetadata(
     val ids get() = listOf("$episodeId:video") + audio.indices.map { "$episodeId:audio:$it" } +
         subtitles.indices.map { "$episodeId:subtitle:$it" }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun isComplete(states: Map<String, Int?>) = ids.all { states[it] == Download.STATE_COMPLETED }
 }
 
@@ -104,6 +106,48 @@ class VideoDownloads(
     private val stateFlow = MutableStateFlow<Map<Long, VideoDownloadState>>(emptyMap())
     internal val states = stateFlow.asStateFlow()
     private var polling: Job? = null
+    private val queuePreferences = context.getSharedPreferences("video_download_queue", Context.MODE_PRIVATE)
+    internal val queueOrder =
+        MutableStateFlow(queuePreferences.getString("order", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() })
+    private val queueLock = kotlinx.coroutines.sync.Mutex()
+
+    internal fun reorderQueue(ids: List<Long>) {
+        queueOrder.value = ids.distinct()
+        queuePreferences.edit().putString("order", queueOrder.value.joinToString(",")).apply()
+        scheduleQueue()
+    }
+
+    private fun scheduleQueue() {
+        scope.launch {
+            queueLock.lock()
+            try {
+                val queued = withContext(Dispatchers.IO) { allDownloads() }.filter {
+                    it.state != Download.STATE_COMPLETED && it.state != Download.STATE_FAILED &&
+                        it.state != Download.STATE_REMOVING && it.state != Download.STATE_RESTARTING &&
+                        it.stopReason != 1
+                }
+                val next = videoQueuePriorities(
+                    queued.map { it.request.id.substringBefore(':').toLong() },
+                    queueOrder.value,
+                )
+                queued.forEach {
+                    val reason = if (it.request.id.substringBefore(':').toLong() in next) 0 else 2
+                    if (it.stopReason != reason) manager.setStopReason(it.request.id, reason)
+                }
+            } finally {
+                queueLock.unlock()
+            }
+        }
+    }
+
+    internal fun pauseAll(paused: Boolean) {
+        if (paused) {
+            DownloadService.sendPauseDownloads(context, VideoDownloadService::class.java, false)
+        } else {
+            states.value.filterValues { it.state != Download.STATE_COMPLETED }.keys.forEach { pause(it, false) }
+            DownloadService.sendResumeDownloads(context, VideoDownloadService::class.java, false)
+        }
+    }
 
     val manager: DownloadManager by lazy {
         DownloadManager(
@@ -127,7 +171,10 @@ class VideoDownloads(
             maxParallelDownloads = 2
             minRetryCount = 3
             addListener(object : DownloadManager.Listener {
-                override fun onInitialized(downloadManager: DownloadManager) = refreshStates()
+                override fun onInitialized(downloadManager: DownloadManager) {
+                    refreshStates()
+                    scheduleQueue()
+                }
                 override fun onDownloadChanged(
                     downloadManager: DownloadManager,
                     download: Download,
@@ -135,7 +182,13 @@ class VideoDownloads(
                 ) {
                     refreshStates()
                 }
-                override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) = refreshStates()
+                override fun onDownloadRemoved(
+                    downloadManager: DownloadManager,
+                    download: Download,
+                ) {
+                    refreshStates()
+                    scheduleQueue()
+                }
                 override fun onIdle(downloadManager: DownloadManager) = refreshStates()
             })
             resumeDownloads()
@@ -164,6 +217,7 @@ class VideoDownloads(
     }
 
     private fun refreshStates() {
+        scheduleQueue()
         scope.launch(Dispatchers.IO) {
             val downloads = allDownloads()
             stateFlow.value =
@@ -176,7 +230,15 @@ class VideoDownloads(
                     val active = group.firstOrNull { it.state == Download.STATE_FAILED }
                         ?: group.firstOrNull { it.state != Download.STATE_COMPLETED }
                     VideoDownloadState(
-                        state = if (complete) Download.STATE_COMPLETED else active?.state ?: Download.STATE_QUEUED,
+                        state = if (complete) {
+                            Download.STATE_COMPLETED
+                        } else if (active?.stopReason ==
+                            2
+                        ) {
+                            Download.STATE_QUEUED
+                        } else {
+                            active?.state ?: Download.STATE_QUEUED
+                        },
                         percent = group.map { it.percentDownloaded.coerceAtLeast(0f) }.average().toInt(),
                         error = if (group.any { it.state == Download.STATE_FAILED }) {
                             "Download failed. Retry or delete."
@@ -267,6 +329,32 @@ class VideoDownloads(
         }
         requests.forEach { DownloadService.sendAddDownload(context, VideoDownloadService::class.java, it, false) }
         observe()
+    }
+
+    internal fun enqueueBatch(requests: List<VideoUpdate>, height: Int?) {
+        scope.launch {
+            requests.forEach { (title, episode) ->
+                try {
+                    val stream = streams.list(title, episode).firstOrNull() ?: error("Streams unavailable")
+                    val plan = prepare(title, stream)
+                    try {
+                        enqueue(episode, plan, height)
+                    } finally {
+                        plan.release()
+                    }
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    context.toast(
+                        context.getString(
+                            eu.kanade.tachiyomi.R.string.video_download_failed,
+                            episode.name,
+                            e.message.orEmpty(),
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     internal suspend fun retry(episodeId: Long) {

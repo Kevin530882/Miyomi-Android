@@ -313,54 +313,15 @@ private fun ReorderableCollectionItemScope.DownloadQueueItem(
     val progress by remember(download) { download.pagesProgressFlow() }.collectAsState(null)
     val animatedProgress by animateFloatAsState(progress?.fraction ?: 0f, label = "progress")
 
-    Surface(
+    DownloadQueueRow(
+        title = download.manga.title,
+        subtitle = download.chapter.name,
+        progressLabel = progress?.let { "${it.downloadedPages}/${it.pageCount}" },
+        progress = animatedProgress,
+        isDragging = isDragging,
         modifier = modifier,
-        color = listItemContainerColor(isDragging),
-        shadowElevation = listItemElevation(isDragging),
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                start = MaterialTheme.padding.small,
-                end = MaterialTheme.padding.extraSmall,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DragHandle(onDragStarted = onDragStarted, onDragStopped = onDragStopped)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = MaterialTheme.padding.small),
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
-                    Text(
-                        text = download.manga.title,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    progress?.let {
-                        Text(
-                            text = "${it.downloadedPages}/${it.pageCount}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                Text(
-                    text = download.chapter.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = MaterialTheme.padding.extraSmall),
-                )
-            }
+        handle = { DragHandle(onDragStarted = onDragStarted, onDragStopped = onDragStopped) },
+        menu = {
             DownloadQueueItemMenu(
                 canMoveToTop = canMoveToTop,
                 canMoveToBottom = canMoveToBottom,
@@ -369,6 +330,62 @@ private fun ReorderableCollectionItemScope.DownloadQueueItem(
                 onCancel = onCancel,
                 onCancelSeries = onCancelSeries,
             )
+        },
+    )
+}
+
+@Composable
+internal fun DownloadQueueRow(
+    title: String,
+    subtitle: String,
+    progressLabel: String?,
+    progress: Float,
+    isDragging: Boolean,
+    handle: @Composable () -> Unit,
+    menu: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = listItemContainerColor(isDragging),
+        shadowElevation = listItemElevation(isDragging),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = MaterialTheme.padding.small, end = MaterialTheme.padding.extraSmall),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            handle()
+            Column(
+                modifier = Modifier.weight(1f).padding(vertical = MaterialTheme.padding.small),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
+                    Text(
+                        title,
+                        Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    progressLabel?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Text(
+                    subtitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                LinearProgressIndicator(progress = {
+                    progress
+                }, modifier = Modifier.fillMaxWidth().padding(top = MaterialTheme.padding.extraSmall))
+            }
+            menu()
         }
     }
 }
@@ -388,13 +405,14 @@ private fun ReorderableCollectionItemScope.DragHandle(onDragStarted: () -> Unit,
 }
 
 @Composable
-private fun DownloadQueueItemMenu(
+internal fun DownloadQueueItemMenu(
     canMoveToTop: Boolean,
     canMoveToBottom: Boolean,
     onMove: (toTop: Boolean) -> Unit,
     onMoveSeries: (toTop: Boolean) -> Unit,
     onCancel: () -> Unit,
     onCancelSeries: () -> Unit,
+    extraActions: @Composable (() -> Unit) -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     val closeMenu = { expanded = false }
@@ -406,6 +424,7 @@ private fun DownloadQueueItemMenu(
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = closeMenu) {
+            extraActions(closeMenu)
             if (canMoveToTop) {
                 DropdownMenuItem(
                     text = { Text(stringResource(MR.strings.action_move_to_top)) },

@@ -10,6 +10,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import mihon.feature.video.videoBrowseTab
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.TabText
 import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.material3.Tab as MaterialTab
 
@@ -69,13 +71,16 @@ data object BrowseTab : Tab {
         val comicState = rememberPagerState { 3 }
         val comicPage = comicState.currentPage
         val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var videoQuery by androidx.compose.runtime.saveable.rememberSaveable {
+            androidx.compose.runtime.mutableStateOf<String?>(null)
+        }
         val comicTabs = listOf(
             sourcesTab(),
             extensionsTab(extensionsViewModel),
             migrateSourceTab(),
         )
         val tabs = listOf(
-            videoBrowseTab(),
+            videoBrowseTab(videoQuery),
             TabContent(
                 titleRes = MR.strings.label_comics,
                 badgeNumber = comicUpdates.takeIf { it > 0 },
@@ -89,7 +94,7 @@ data object BrowseTab : Tab {
                                 selected = comicPage == index,
                                 onClick = { scope.launch { comicState.animateScrollToPage(index) } },
                                 text = {
-                                    tachiyomi.presentation.core.components.material.TabText(
+                                    TabText(
                                         text = stringResource(tab.titleRes),
                                         badgeCount = tab.badgeNumber,
                                     )
@@ -110,9 +115,9 @@ data object BrowseTab : Tab {
             titleRes = MR.strings.browse,
             tabs = tabs,
             state = state,
-            searchQuery = if (state.currentPage == 1) extensionsSearchQuery else null,
+            searchQuery = if (state.currentPage == 1) extensionsSearchQuery else videoQuery,
             onChangeSearchQuery = { query ->
-                if (state.currentPage == 1) extensionsViewModel.search(query)
+                if (state.currentPage == 1) extensionsViewModel.search(query) else videoQuery = query
             },
             pillTabs = true,
             userScrollEnabled = false,

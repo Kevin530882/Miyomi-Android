@@ -61,6 +61,7 @@ data object HistoryTab : Tab {
         resumeLastChapterReadEvent.send(Unit)
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow

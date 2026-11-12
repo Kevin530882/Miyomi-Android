@@ -382,6 +382,16 @@ class MainActivity : BaseActivity() {
             }
         }
 
+        LaunchedEffect(Unit) {
+            try {
+                (this@MainActivity).appGraph.videoExtensions.refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e)
+            }
+        }
+
         // Extensions updates
         LaunchedEffect(Unit) {
             try {

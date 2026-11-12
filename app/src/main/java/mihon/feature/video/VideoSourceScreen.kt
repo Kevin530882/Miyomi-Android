@@ -58,6 +58,7 @@ data class VideoSourceScreen(
     val startWithSearch: Boolean = false,
     val categoryLabel: String? = null,
     val genre: String? = null,
+    val initialQuery: String = "",
 ) : Screen() {
     @Composable
     override fun Content() {
@@ -65,8 +66,8 @@ data class VideoSourceScreen(
         val graph = context.appGraph
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        var query by rememberSaveable { mutableStateOf("") }
-        var requestedQuery by rememberSaveable { mutableStateOf("") }
+        var query by rememberSaveable { mutableStateOf(initialQuery) }
+        var requestedQuery by rememberSaveable { mutableStateOf(initialQuery) }
         var latest by rememberSaveable { mutableStateOf(startWithLatest) }
         var searching by rememberSaveable { mutableStateOf(startWithSearch) }
         var version by remember { mutableIntStateOf(0) }

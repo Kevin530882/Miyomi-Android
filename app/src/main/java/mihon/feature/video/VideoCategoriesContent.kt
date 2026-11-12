@@ -1,112 +1,62 @@
 package mihon.feature.video
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.launch
+import eu.kanade.presentation.category.CategoryScreen
+import eu.kanade.presentation.category.components.CategoryCreateDialog
+import eu.kanade.presentation.category.components.CategoryDeleteDialog
+import eu.kanade.presentation.category.components.CategoryRenameDialog
+import eu.kanade.presentation.util.launchUiAction
+import eu.kanade.tachiyomi.ui.category.CategoryDialog
+import eu.kanade.tachiyomi.ui.category.CategoryScreenState
 import mihon.app.di.appGraph
-import kotlin.coroutines.cancellation.CancellationException
 
 @Composable
-fun VideoCategoriesContent() {
+fun VideoCategoriesContent(navigateUp: () -> Unit, onDragHandlePressed: (Boolean) -> Unit) {
     val context = LocalContext.current
     val store = context.appGraph.videoStore
-    val categories by store.categories.collectAsStateWithLifecycle(listOf("Default"))
+    val categories by store.categoryDefinitions.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
-    var editing by remember { mutableStateOf<String?>(null) }
-    var deleting by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<CategoryDialog?>(null) }
     fun run(action: suspend () -> Unit) {
-        if (busy) return
-        scope.launch {
-            busy = true
-            try {
-                action()
-                editing = null
-                deleting = null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                context.toast(e.message)
-            } finally {
-                busy = false
-            }
+        scope.launchUiAction(context) {
+            action()
+            dialog = null
         }
     }
-    LazyColumn {
-        item {
-            TextButton(onClick = {
-                editing = ""
-                name = ""
-            }) { Text("Add category") }
-        }
-        items(categories, key = { it }) { category ->
-            ListItem(headlineContent = { Text(category) }, supportingContent = {
-                if (category == "Default") Text("Videos without a custom category appear here")
-            }, trailingContent = {
-                if (category != "Default") {
-                    Row {
-                        TextButton(onClick = {
-                            editing = category
-                            name = category
-                        }) { Text("Rename") }
-                        TextButton(onClick = { deleting = category }) { Text("Delete") }
-                    }
-                }
-            })
-        }
-    }
-    editing?.let { old ->
-        AlertDialog(
-            onDismissRequest = {
-                if (!busy) editing = null
-            },
-            title = { Text(if (old.isEmpty()) "Add category" else "Rename category") },
-            text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
-            confirmButton = {
-                TextButton(enabled = !busy && name.isNotBlank(), onClick = {
-                    run { if (old.isEmpty()) store.createCategory(name) else store.changeCategory(old, name) }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+    CategoryScreen(
+        state = CategoryScreenState.Success(categories),
+        onClickCreate = { dialog = CategoryDialog.Create },
+        onClickRename = { dialog = CategoryDialog.Rename(it) },
+        onClickDelete = { dialog = CategoryDialog.Delete(it) },
+        onChangeOrder = { category, index -> run { store.reorderCategory(category.name, index) } },
+        navigateUp = navigateUp,
+        showHeader = false,
+        onDragHandlePressed = onDragHandlePressed,
+    )
+    when (val current = dialog) {
+        null -> Unit
+        CategoryDialog.Create -> CategoryCreateDialog(
+            onDismissRequest = { dialog = null },
+            onCreate = { name -> run { store.createCategory(name) } },
+            categories = categories.map { it.name } + "Default",
         )
-    }
-    deleting?.let { category ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete $category?") },
-            text = {
-                Column(Modifier.padding(4.dp)) {
-                    Text(
-                        "Videos keep their other categories or move to Default. Your library and watch progress are preserved.",
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    run { store.changeCategory(category, null) }
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        is CategoryDialog.Rename -> CategoryRenameDialog(
+            onDismissRequest = { dialog = null },
+            onRename = { name -> run { store.changeCategory(current.category.name, name) } },
+            categories = categories.map { it.name } + "Default",
+            category = current.category.name,
+        )
+        is CategoryDialog.Delete -> CategoryDeleteDialog(
+            onDismissRequest = { dialog = null },
+            onDelete = { run { store.changeCategory(current.category.name, null) } },
+            category = current.category.name,
         )
     }
 }

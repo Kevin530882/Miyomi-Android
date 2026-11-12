@@ -7,22 +7,43 @@ import android.database.sqlite.SQLiteOpenHelper
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import tachiyomi.domain.category.model.Category
 
 /** Separate schema keeps existing comic libraries, backups, and tracker IDs intact. */
 @Inject
 @SingleIn(AppScope::class)
-class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(context, "video_media.db", null, 2) {
+class VideoStore(
+    context: Context,
+    private val json: Json,
+    @mihon.core.metro.AppCoroutineScope private val applicationScope: kotlinx.coroutines.CoroutineScope,
+) : SQLiteOpenHelper(context, "video_media.db", null, 4) {
+    private val parityPreferences = context.getSharedPreferences("video_library_display", Context.MODE_PRIVATE)
+    val lastLibraryUpdate = MutableStateFlow(parityPreferences.getLong("last_library_update", 0L))
+    internal fun recordLibraryUpdate() {
+        val now = System.currentTimeMillis()
+        parityPreferences.edit().putLong("last_library_update", now).apply()
+        lastLibraryUpdate.value = now
+    }
     private val revision = MutableStateFlow(0L)
     private val trackLock = Mutex()
+    private val notesLock = Mutex()
+    internal fun saveNotes(titleId: Long, notes: String) {
+        applicationScope.launch {
+            notesLock.withLock { title(titleId)?.let { save(it.copy(notes = notes)) } }
+        }
+    }
+    private val categoryLock = Mutex()
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -36,6 +57,8 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
         )
         db.execSQL("CREATE INDEX episode_title ON episodes(title_id)")
         createCategoriesAndHistory(db)
+        createParityColumns(db)
+        db.execSQL("ALTER TABLE categories ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
     }
 
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
@@ -67,6 +90,15 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                 }
             }
         }
+        if (oldVersion < 4) createParityColumns(db)
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE categories ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE categories SET position=id")
+        }
+    }
+
+    private fun createParityColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE episodes ADD COLUMN bookmark INTEGER NOT NULL DEFAULT 0")
     }
 
     private fun createCategoriesAndHistory(db: SQLiteDatabase) {
@@ -75,7 +107,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
     }
 
     private fun categoriesInternal() = readableDatabase.rawQuery(
-        "SELECT name FROM categories ORDER BY id",
+        "SELECT name FROM categories ORDER BY position, id",
         null,
     ).use { c ->
         buildList {
@@ -85,13 +117,43 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
     }
 
     val categories = revision.map { categoriesInternal() }.flowOn(Dispatchers.IO)
+    val categoryDefinitions = revision.map {
+        readableDatabase.rawQuery("SELECT id, name, position FROM categories ORDER BY position, id", null).use { c ->
+            buildList {
+                while (c.moveToNext()) add(Category(c.getLong(0), c.getString(1), c.getLong(2), 0))
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun reorderCategory(name: String, newIndex: Int) = categoryLock.withLock {
+        withContext(Dispatchers.IO) {
+            val names = categoriesInternal().filterNot { it == "Default" }.toMutableList()
+            if (!names.remove(name)) return@withContext
+            names.add(newIndex.coerceIn(0, names.size), name)
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                names.forEachIndexed { index, category ->
+                    db.execSQL("UPDATE categories SET position=? WHERE name=?", arrayOf<Any>(index, category))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            revision.update { it + 1 }
+        }
+    }
     suspend fun categoryNames() = withContext(Dispatchers.IO) { categoriesInternal() }
 
     suspend fun createCategory(name: String) = withContext(Dispatchers.IO) {
         val value = name.trim()
         require(value.isNotBlank() && !value.equals("Default", true)) { "Choose a category name other than Default" }
         require(categoriesInternal().none { it.equals(value, true) }) { "Category already exists" }
-        writableDatabase.execSQL("INSERT INTO categories(name) VALUES(?)", arrayOf(value))
+        writableDatabase.execSQL(
+            "INSERT INTO categories(name,position) VALUES(?," +
+                "(SELECT COALESCE(MAX(position),0)+1 FROM categories))",
+            arrayOf(value),
+        )
         revision.update { it + 1 }
     }
 
@@ -132,7 +194,8 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
 
     val history = revision.map {
         titlesInternal().flatMap { title ->
-            episodesInternal(title.id).filter { it.lastWatched > 0 }.map { VideoHistoryEntry(title, it) }
+            val episodes = episodesInternal(title.id)
+            episodes.filter { it.lastWatched > 0 }.map { VideoHistoryEntry(title, it, episodes.size) }
         }.sortedByDescending { it.episode.lastWatched }
     }.flowOn(Dispatchers.IO)
 
@@ -160,6 +223,12 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
         )
         revision.update { it + 1 }
     }
+
+    internal val libraryEntries = revision.map {
+        titlesInternal(true).map { title ->
+            VideoLibraryEntry(title, episodesInternal(title.id), tracksInternal(title.id))
+        }
+    }.flowOn(Dispatchers.IO)
 
     val library = revision.map { titlesInternal(true) }.flowOn(Dispatchers.IO)
     val updates = revision.map {
@@ -218,7 +287,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
         saved
     }
 
-    suspend fun backupEntries(options: eu.kanade.tachiyomi.data.backup.create.BackupOptions) = withContext(
+    suspend fun backupEntries(options: BackupOptions) = withContext(
         Dispatchers.IO,
     ) {
         val db = readableDatabase
@@ -266,6 +335,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                 val title = entry.title.copy(
                     id = existing?.id ?: 0,
                     favorite = entry.title.favorite || existing?.favorite == true,
+                    notes = entry.title.notes.ifBlank { existing?.notes.orEmpty() },
                     categories = if (restoreCategories) {
                         (
                             existing?.libraryCategories().orEmpty() +
@@ -305,6 +375,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                         put("watched_ms", episode.watchedMillis.coerceAtLeast(0))
                         put("fetched", episode.fetched)
                         put("last_watched", episode.lastWatched)
+                        put("bookmark", if (episode.bookmark) 1 else 0)
                     }
                     val prior = previous[episode.url]
                     if (prior == null) {
@@ -344,6 +415,12 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
         revision.update { it + 1 }
     }
 
+    fun titleFlow(titleId: Long) = revision.map {
+        titlesInternal().firstOrNull { title -> title.id == titleId }
+    }.flowOn(Dispatchers.IO)
+
+    fun tracksFlow(titleId: Long) = revision.map { tracksInternal(titleId) }.flowOn(Dispatchers.IO)
+
     fun episodesFlow(titleId: Long) = revision.map { episodesInternal(titleId) }.flowOn(Dispatchers.IO)
     suspend fun episodes(titleId: Long) = withContext(Dispatchers.IO) { episodesInternal(titleId) }
     suspend fun episode(id: Long) = withContext(Dispatchers.IO) {
@@ -354,7 +431,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
 
     private fun episodesInternal(titleId: Long): List<VideoEpisode> = readableDatabase.query(
         "episodes",
-        arrayOf("id", "data", "position", "duration", "watched", "fetched", "watched_ms", "last_watched"),
+        arrayOf("id", "data", "position", "duration", "watched", "fetched", "watched_ms", "last_watched", "bookmark"),
         "title_id=?",
         arrayOf(titleId.toString()),
         null,
@@ -372,6 +449,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                         fetched = c.getLong(5),
                         watchedMillis = c.getLong(6),
                         lastWatched = c.getLong(7),
+                        bookmark = c.getInt(8) != 0,
                     ),
                 )
             }
@@ -446,6 +524,7 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
             val target = titlesInternal().first { it.id == targetId }
             val updated = target.copy(
                 favorite = true,
+                notes = target.notes.ifBlank { original.notes },
                 categories = if (categories) {
                     (target.categories + original.libraryCategories()).distinct()
                 } else {
@@ -462,13 +541,14 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
                     val match = migrationEpisodeMatch(episode, previous) ?: return@forEach
                     val merged = migrationEpisodeProgress(episode, match)
                     db.execSQL(
-                        "UPDATE episodes SET position=?, duration=?, watched=?, watched_ms=?, last_watched=? WHERE id=?",
+                        "UPDATE episodes SET position=?, duration=?, watched=?, watched_ms=?, last_watched=?, bookmark=? WHERE id=?",
                         arrayOf<Any>(
                             merged.position,
                             merged.duration,
                             if (merged.watched) 1 else 0,
                             merged.watchedMillis,
                             merged.lastWatched,
+                            if (merged.bookmark) 1 else 0,
                             episode.id,
                         ),
                     )
@@ -494,6 +574,55 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
             db.endTransaction()
         }
         revision.update { it + 1 }
+    }
+
+    suspend fun bookmarkEpisodes(ids: Set<Long>, bookmark: Boolean) = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach {
+                db.execSQL("UPDATE episodes SET bookmark=? WHERE id=?", arrayOf<Any>(if (bookmark) 1 else 0, it))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        revision.update { it + 1 }
+    }
+
+    suspend fun markEpisodesWatched(ids: Set<Long>, watched: Boolean) = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach {
+                db.execSQL(
+                    "UPDATE episodes SET watched=?, position=0 WHERE id=?",
+                    arrayOf<Any>(if (watched) 1 else 0, it),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        revision.update { it + 1 }
+    }
+
+    // Use the same substring / tracker-identity match as manga.sq:getDuplicateLibraryManga.
+    suspend fun duplicates(title: VideoTitle): List<VideoTitle> = withContext(Dispatchers.IO) {
+        val tracks = tracksInternal(title.id)
+        titlesInternal(true).filter { candidate ->
+            candidate.id != title.id && (
+                readableDatabase.rawQuery(
+                    "SELECT trim(?) != '' AND lower(?) LIKE '%' || lower(?) || '%'",
+                    arrayOf(title.title, candidate.title, title.title),
+                ).use { it.moveToFirst() && it.getInt(0) != 0 } ||
+                    tracksInternal(candidate.id).any { other ->
+                        tracks.any {
+                            it.mediaId != 0L && it.trackerId == other.trackerId && it.mediaId == other.mediaId
+                        }
+                    }
+                )
+        }
     }
 
     suspend fun markWatched(titleIds: Set<Long>, watched: Boolean) = withContext(Dispatchers.IO) {
@@ -553,3 +682,9 @@ class VideoStore(context: Context, private val json: Json) : SQLiteOpenHelper(co
         revision.update { it + 1 }
     }
 }
+
+internal data class VideoLibraryEntry(
+    val title: VideoTitle,
+    val episodes: List<VideoEpisode>,
+    val tracking: List<VideoTracking>,
+)

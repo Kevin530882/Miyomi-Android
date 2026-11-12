@@ -29,6 +29,7 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallActivity
+import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
@@ -57,6 +58,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StoragePreferences
 import tachiyomi.domain.track.interactor.UpsertTrack
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @DependencyGraph(
     scope = AppScope::class,
     bindingContainers = [AppBindings::class],
@@ -106,6 +108,7 @@ interface AppGraph : ViewModelGraph {
     val sourceManager: SourceManager
     val trackerManager: TrackerManager
     val extensionManager: ExtensionManager
+    val extensionInstaller: ExtensionInstaller
     val chapterCache: ChapterCache
     val coverCache: CoverCache
     val downloadCache: DownloadCache
@@ -118,6 +121,7 @@ interface AppGraph : ViewModelGraph {
     val videoLibrary: mihon.feature.video.VideoLibrary
     val videoTracking: mihon.feature.video.VideoTrackingClient
     val videoStreams: mihon.feature.video.VideoStreams
+
     val videoDownloads: mihon.feature.video.VideoDownloads
     val videoPlayback: mihon.feature.video.VideoPlayback
     val videoHome: mihon.feature.video.VideoHomeRepository

@@ -30,7 +30,12 @@ import kotlin.coroutines.cancellation.CancellationException
 
 @UnstableApi
 @Composable
-internal fun VideoDownloadDialog(title: VideoTitle, episode: VideoEpisode, dismiss: () -> Unit) {
+internal fun VideoDownloadDialog(
+    title: VideoTitle,
+    episode: VideoEpisode,
+    dismiss: () -> Unit,
+    onQueued: ((Int?) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val graph = context.appGraph
     val scope = rememberCoroutineScope()
@@ -64,6 +69,7 @@ internal fun VideoDownloadDialog(title: VideoTitle, episode: VideoEpisode, dismi
     fun download(height: Int?) {
         try {
             graph.videoDownloads.enqueue(episode, plan ?: return, height)
+            onQueued?.invoke(height)
             dismiss()
         } catch (e: Exception) {
             error = e.message ?: "Unable to queue download"

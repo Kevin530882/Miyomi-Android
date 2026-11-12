@@ -20,8 +20,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.R
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+import androidx.compose.ui.res.stringResource as androidStringResource
 
 @Composable
 fun ExtensionStoreCreateDialog(
@@ -30,6 +32,7 @@ fun ExtensionStoreCreateDialog(
     storeIndexUrls: Set<String>,
     processing: Boolean,
     errorMessage: String?,
+    onBrowse: () -> Unit,
 ) {
     val state = rememberTextFieldState()
     val storeAlreadyExists by remember(storeIndexUrls) {
@@ -47,26 +50,31 @@ fun ExtensionStoreCreateDialog(
             Text(text = stringResource(MR.strings.extensionStoresScreen_addStore_title))
         },
         text = {
-            OutlinedTextField(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                state = state,
-                label = {
-                    Text(text = stringResource(MR.strings.extensionStoresScreen_addStoreInput_inputLabel))
-                },
-                supportingText = {
-                    val msgRes = if (storeAlreadyExists) {
-                        MR.strings.extensionStoresScreen_addStore_alreadyExists
-                    } else {
-                        MR.strings.information_required_plain
-                    }
-                    Text(text = errorMessage ?: stringResource(msgRes))
-                },
-                isError = errorMessage != null || storeAlreadyExists,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                lineLimits = TextFieldLineLimits.SingleLine,
-            )
+            Column {
+                OutlinedTextField(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                    state = state,
+                    label = {
+                        Text(text = stringResource(MR.strings.extensionStoresScreen_addStoreInput_inputLabel))
+                    },
+                    supportingText = {
+                        val msgRes = if (storeAlreadyExists) {
+                            MR.strings.extensionStoresScreen_addStore_alreadyExists
+                        } else {
+                            MR.strings.information_required_plain
+                        }
+                        Text(text = errorMessage ?: stringResource(msgRes))
+                    },
+                    isError = errorMessage != null || storeAlreadyExists,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                )
+                TextButton(onClick = onBrowse, enabled = !processing) {
+                    Text(androidStringResource(R.string.video_extension_browse_file))
+                }
+            }
         },
         confirmButton = {
             TextButton(

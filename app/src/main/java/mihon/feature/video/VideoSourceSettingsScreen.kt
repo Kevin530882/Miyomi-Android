@@ -1,85 +1,79 @@
 package mihon.feature.video
 
-import android.os.Bundle
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.lifecycleScope
-import androidx.preference.PreferenceFragmentCompat
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.preferenceKey
-import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.launch
+import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionPreferenceContent
+import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionPreferenceScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
+import tachiyomi.presentation.core.screens.LoadingScreen
 import kotlin.coroutines.cancellation.CancellationException
 
 data class VideoSourceSettingsScreen(val sourceId: Long) : Screen() {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val graph = LocalContext.current.appGraph
-        DisposableEffect(sourceId) {
-            onDispose { graph.videoHome.sourceSettingsChanged(sourceId) }
-        }
         Column(Modifier.fillMaxSize()) {
             AppBar(title = "Video source settings", navigateUp = { navigator.pop() })
-            // Source preferences retain Aniyomi's source_<id> keys for APK compatibility.
-            AndroidView(modifier = Modifier.weight(1f), factory = { context ->
-                val activity = context as androidx.fragment.app.FragmentActivity
-                androidx.fragment.app.FragmentContainerView(context).apply {
-                    id = R.id.video_source_preferences
-                    if (activity.supportFragmentManager.findFragmentById(id) == null) {
-                        activity.supportFragmentManager.beginTransaction().replace(
-                            id,
-                            VideoPreferencesFragment().apply {
-                                arguments = Bundle().apply { putLong("source", sourceId) }
-                            },
-                        ).commit()
-                    }
-                }
-            }, onRelease = { view ->
-                val activity = view.context as androidx.fragment.app.FragmentActivity
-                activity.supportFragmentManager.findFragmentById(view.id)?.let {
-                    activity.supportFragmentManager.beginTransaction().remove(it).commitAllowingStateLoss()
-                }
-            })
+            VideoSourcePreferences(sourceId, Modifier.weight(1f))
         }
     }
 }
 
-class VideoPreferencesFragment : PreferenceFragmentCompat() {
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
-        lifecycleScope.launch {
-            try {
-                val manager = requireContext().appGraph.videoExtensions
-                if (manager.installed.value.isEmpty()) manager.loadInstalled()
-                val source = manager.source(requireArguments().getLong("source")) as ConfigurableAnimeSource
-                preferenceManager.sharedPreferencesName = source.preferenceKey()
-                preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
-                source.setupPreferenceScreen(preferenceScreen)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                requireContext().toast("Unable to open source settings. Update the extension and try again.")
-                preferenceScreen.addPreference(
-                    androidx.preference.Preference(requireContext()).apply {
-                        title = "Video source unavailable"
-                        summary = "Update or reinstall this source extension and try again."
-                        isSelectable = false
-                    },
-                )
+@Composable
+internal fun VideoSourcePreferences(sourceId: Long, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val graph = context.appGraph
+    var savedDialogKey by rememberSaveable(sourceId) { mutableStateOf<String?>(null) }
+    var error by remember(sourceId) { mutableStateOf<String?>(null) }
+    val screen by produceState<ExtensionPreferenceScreen?>(null, sourceId) {
+        try {
+            if (graph.videoExtensions.installed.value.isEmpty()) graph.videoExtensions.loadInstalled()
+            val source = graph.videoExtensions.source(sourceId) as ConfigurableAnimeSource
+            val preferences = withContext(Dispatchers.IO) {
+                context.getSharedPreferences(source.preferenceKey(), Context.MODE_PRIVATE).apply { all }
             }
+            value = ExtensionPreferenceScreen(context, source.toString(), preferences, savedDialogKey) {
+                source.setupPreferenceScreen(it)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e is VirtualMachineError || e is ThreadDeath) throw e
+            error = "Unable to open source settings. Update the extension and try again."
         }
     }
+    DisposableEffect(sourceId) {
+        onDispose { graph.videoHome.sourceSettingsChanged(sourceId) }
+    }
+    val preferenceScreen = screen
+    if (preferenceScreen == null) {
+        if (error == null) LoadingScreen(modifier) else Text(error.orEmpty(), modifier)
+        return
+    }
+    DisposableEffect(preferenceScreen) {
+        onDispose { preferenceScreen.dispose() }
+    }
+    SideEffect { savedDialogKey = preferenceScreen.dialogPreference?.key }
+    ExtensionPreferenceContent(preferenceScreen, modifier)
 }

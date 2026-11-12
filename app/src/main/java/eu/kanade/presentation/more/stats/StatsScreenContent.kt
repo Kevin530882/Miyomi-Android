@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,20 +57,30 @@ fun StatsScreenContent(
             )
         }
         item {
-            Column(Modifier.padding(16.dp)) {
-                Text("Videos", style = MaterialTheme.typography.titleMedium)
-                Row {
+            SectionCard(MR.strings.label_videos) {
+                Row(Modifier.height(IntrinsicSize.Min)) {
                     StatsItem(video.titles.toString(), "In library")
                     StatsItem(video.episodes.toString(), "Episodes")
                     StatsItem(video.watched.toString(), "Watched")
                 }
-                Text(
-                    "Watch time: ${video.watchedMillis.toDuration(
-                        DurationUnit.MILLISECONDS,
-                    ).toDurationString(LocalContext.current, "0 min")}",
-                )
-                Text("Comics", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    StatsOverviewItem(
+                        video.watchedMillis.toDuration(
+                            DurationUnit.MILLISECONDS,
+                        ).toDurationString(LocalContext.current, "0 min"),
+                        "Watch time",
+                        MaterialSymbols.Rounded.Schedule,
+                    )
+                }
             }
+        }
+        item {
+            Text(
+                "Comics",
+                Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
         item {
             TitlesStats(state.titles)

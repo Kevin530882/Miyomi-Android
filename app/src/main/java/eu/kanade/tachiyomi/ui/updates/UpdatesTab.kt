@@ -54,10 +54,13 @@ data object UpdatesTab : Tab {
     override fun Content() = Content(active = true)
 
     @Composable
-    fun Content(active: Boolean) {
+    fun Content(
+        active: Boolean,
+        showHeader: Boolean = true,
+        viewModel: UpdatesViewModel = metroViewModel<UpdatesViewModel>(),
+    ) {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
-        val viewModel = metroViewModel<UpdatesViewModel>()
         val settingsViewModel = metroViewModel<UpdatesSettingsViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
 
@@ -81,6 +84,7 @@ data object UpdatesTab : Tab {
             onCalendarClicked = { navigator.push(UpcomingScreen()) },
             onFilterClicked = viewModel::showFilterDialog,
             hasActiveFilters = state.hasActiveFilters,
+            showHeader = showHeader,
         )
 
         val onDismissDialog = { viewModel.setDialog(null) }

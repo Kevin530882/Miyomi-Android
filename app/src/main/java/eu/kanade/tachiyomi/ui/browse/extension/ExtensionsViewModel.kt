@@ -130,35 +130,8 @@ class ExtensionsViewModel(
         viewModelScope.launch(Dispatchers.IO) { findAvailableExtensions() }
     }
 
-    fun searchQueryPredicate(query: String): (Extension) -> Boolean {
-        val subqueries = query.split(",")
-            .map { it.trim() }
-            .filterNot { it.isBlank() }
-
-        if (subqueries.isEmpty()) return { true }
-
-        return { extension ->
-            subqueries.any { subquery ->
-                if (extension.name.contains(subquery, ignoreCase = true)) return@any true
-
-                when (extension) {
-                    is Extension.Loaded -> extension.sources.any { source ->
-                        source.name.contains(subquery, ignoreCase = true) ||
-                            (source as? HttpSource)?.getHomeUrl()?.contains(subquery, ignoreCase = true) == true ||
-                            source.id == subquery.toLongOrNull()
-                    }
-
-                    is Extension.Available -> extension.sources.any {
-                        it.name.contains(subquery, ignoreCase = true) ||
-                            it.baseUrl.contains(subquery, ignoreCase = true) ||
-                            it.id == subquery.toLongOrNull()
-                    }
-
-                    else -> false
-                }
-            }
-        }
-    }
+    fun searchQueryPredicate(query: String): (Extension) -> Boolean =
+        eu.kanade.domain.extension.interactor.extensionSearchQueryPredicate(query)
 
     fun search(query: String?) {
         searchQuery.update { query }

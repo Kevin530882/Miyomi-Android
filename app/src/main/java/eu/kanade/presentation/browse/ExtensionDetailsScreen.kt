@@ -191,7 +191,7 @@ private fun ExtensionDetails(
 }
 
 @Composable
-private fun DetailsHeader(
+internal fun DetailsHeader(
     extension: Extension.Installed,
     extIncognitoMode: Boolean,
     onClickStore: (() -> Unit)?,
@@ -199,6 +199,7 @@ private fun DetailsHeader(
     onClickUninstall: () -> Unit,
     onClickAppInfo: (() -> Unit)?,
     onExtIncognitoChange: (Boolean) -> Unit,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val contentWarning = extension.contentWarning.label
@@ -241,12 +242,16 @@ private fun DetailsHeader(
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ExtensionIcon(
-                modifier = Modifier
-                    .size(112.dp),
-                extension = extension,
-                density = DisplayMetrics.DENSITY_XXXHIGH,
-            )
+            if (icon != null) {
+                icon()
+            } else {
+                ExtensionIcon(
+                    modifier = Modifier
+                        .size(112.dp),
+                    extension = extension,
+                    density = DisplayMetrics.DENSITY_XXXHIGH,
+                )
+            }
 
             Text(
                 text = extension.name,
@@ -455,7 +460,7 @@ private fun SourceSwitchPreference(
 }
 
 @Composable
-private fun ContentWarningDialog(
+internal fun ContentWarningDialog(
     label: StringResource,
     description: StringResource,
     onClickConfirm: () -> Unit,

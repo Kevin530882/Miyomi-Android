@@ -27,6 +27,9 @@ class ExtensionStoresScreen(
         val navigator = LocalNavigator.currentOrThrow
 
         val viewModel = metroViewModel<ExtensionStoresViewModel>()
+        val browseFile = mihon.feature.extensions.rememberExtensionFilePicker(video = false) {
+            viewModel.dismissDialog()
+        }
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         LaunchedEffect(url) {
@@ -57,6 +60,7 @@ class ExtensionStoresScreen(
                 ExtensionStoreCreateDialog(
                     onDismissRequest = viewModel::dismissDialog,
                     onCreate = { viewModel.createRepo(it) },
+                    onBrowse = browseFile,
                     storeIndexUrls = successState.stores.map { it.indexUrl }.toSet(),
                     processing = dialog.processing,
                     errorMessage = dialog.errorMessage,

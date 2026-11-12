@@ -69,6 +69,7 @@ class ExtensionInstaller(
     fun downloadAndInstall(
         extension: Extension.Available,
         isUpdateForPrivatelyInstalled: Boolean = false,
+        localFile: File? = null,
     ): Flow<InstallStep> {
         val downloadId = extension.pkgName.hashCode().toLong()
         cancelInstall(extension.pkgName)
@@ -86,26 +87,31 @@ class ExtensionInstaller(
             try {
                 step.value = InstallStep.Downloading
                 val request = Request.Builder().url(extensionResourceUrl(extension.apkUrl)).build()
-                httpClient.newCall(request).await().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IOException(
-                            "Download failed: HTTP ${response.code} at ${response.request.url.newBuilder().query(
-                                null,
-                            ).build()}",
-                        )
-                    }
-                    // Interruptible so cancelInstall stops the body read too
-                    runInterruptible {
-                        response.body.byteStream().use { input ->
-                            tmpFile.outputStream().use { output ->
-                                val buffer = ByteArray(8192)
-                                var total = 0L
-                                while (true) {
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    total += count
-                                    require(total <= 100L * 1024 * 1024) { "Extension package is too large" }
-                                    output.write(buffer, 0, count)
+                if (localFile != null) {
+                    require(localFile.length() in 1..100L * 1024 * 1024) { "Invalid extension file size" }
+                    localFile.copyTo(tmpFile, overwrite = true)
+                } else {
+                    httpClient.newCall(request).await().use { response ->
+                        if (!response.isSuccessful) {
+                            throw IOException(
+                                "Download failed: HTTP ${response.code} at ${response.request.url.newBuilder().query(
+                                    null,
+                                ).build()}",
+                            )
+                        }
+                        // Interruptible so cancelInstall stops the body read too
+                        runInterruptible {
+                            response.body.byteStream().use { input ->
+                                tmpFile.outputStream().use { output ->
+                                    val buffer = ByteArray(8192)
+                                    var total = 0L
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        require(total <= 100L * 1024 * 1024) { "Extension package is too large" }
+                                        output.write(buffer, 0, count)
+                                    }
                                 }
                             }
                         }

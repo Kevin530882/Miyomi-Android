@@ -1,6 +1,7 @@
 package eu.kanade.presentation.more
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -17,6 +18,8 @@ import org.xmlpull.v1.XmlPullParser
 
 /** Draw the actual brand vector contours, then hold until startup has completed. */
 class MiyomiSplashView(context: Context, private val isReady: () -> Boolean) : View(context) {
+    // The drawable is vector XML; its paths are intentionally read for the splash animation.
+    @SuppressLint("ResourceType")
     private val paths = buildList {
         resources.getXml(R.drawable.ic_miyomi_splash).use { xml ->
             while (xml.eventType != XmlPullParser.END_DOCUMENT) {

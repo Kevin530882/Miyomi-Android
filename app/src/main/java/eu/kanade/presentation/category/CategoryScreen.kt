@@ -37,18 +37,18 @@ fun CategoryScreen(
     onClickDelete: (Category) -> Unit,
     onChangeOrder: (Category, Int) -> Unit,
     navigateUp: () -> Unit,
-    tabs: @Composable () -> Unit = {},
+    showHeader: Boolean = true,
+    onDragHandlePressed: ((Boolean) -> Unit)? = null,
 ) {
     val lazyListState = rememberLazyListState()
     Scaffold(
         topBar = { scrollBehavior ->
-            androidx.compose.foundation.layout.Column {
+            if (showHeader) {
                 AppBar(
                     title = stringResource(MR.strings.action_edit_categories),
                     navigateUp = navigateUp,
                     scrollBehavior = scrollBehavior,
                 )
-                tabs()
             }
         },
         floatingActionButton = {
@@ -73,6 +73,7 @@ fun CategoryScreen(
             onClickRename = onClickRename,
             onClickDelete = onClickDelete,
             onChangeOrder = onChangeOrder,
+            onDragHandlePressed = onDragHandlePressed,
         )
     }
 }
@@ -85,6 +86,7 @@ private fun CategoryContent(
     onClickRename: (Category) -> Unit,
     onClickDelete: (Category) -> Unit,
     onChangeOrder: (Category, Int) -> Unit,
+    onDragHandlePressed: ((Boolean) -> Unit)?,
 ) {
     val categoriesState = remember { categories.toMutableStateList() }
     val reorderableState = rememberReorderableLazyListState(lazyListState, paddingValues) { from, to ->
@@ -118,6 +120,7 @@ private fun CategoryContent(
                     category = category,
                     onRename = { onClickRename(category) },
                     onDelete = { onClickDelete(category) },
+                    onDragHandlePressed = onDragHandlePressed,
                 )
             }
         }

@@ -62,6 +62,7 @@ data object MoreTab : Tab {
         navigator.push(SettingsScreen())
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow

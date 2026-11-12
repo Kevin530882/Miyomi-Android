@@ -5,10 +5,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import androidx.appcompat.widget.AppCompatButton
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.widget.doAfterTextChanged
@@ -58,7 +60,6 @@ import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
 import eu.kanade.tachiyomi.source.ConfigurableSource
-import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.util.view.setIncognito
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +87,9 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
             val sourcePreferences = (source as? ConfigurableSource)?.let {
                 withContext(Dispatchers.IO) { it.sourcePreferences().apply { all } }
             }
-            value = ExtensionPreferenceScreen(context, source, sourcePreferences, savedDialogKey)
+            value = ExtensionPreferenceScreen(context, source.toString(), sourcePreferences, savedDialogKey) {
+                (source as? ConfigurableSource)?.setupPreferenceScreen(it)
+            }
         }
 
         val preferenceScreen = screen
@@ -109,18 +112,23 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
                 )
             },
         ) { contentPadding ->
-            val items = remember(preferenceScreen.version) { preferenceScreen.items() }
-            ScrollbarLazyColumn(contentPadding = contentPadding) {
-                items(items) { PreferenceRow(it) }
-            }
+            ExtensionPreferenceContent(preferenceScreen, contentPadding = contentPadding)
         }
+    }
+}
 
-        preferenceScreen.dialogPreference?.let {
-            PreferenceDialog(
-                preference = it,
-                onDismissRequest = { preferenceScreen.dialogPreference = null },
-            )
-        }
+@Composable
+internal fun ExtensionPreferenceContent(
+    screen: ExtensionPreferenceScreen,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+) {
+    val items = remember(screen.version) { screen.items() }
+    ScrollbarLazyColumn(modifier = modifier, contentPadding = contentPadding) {
+        items(items) { PreferenceRow(it) }
+    }
+    screen.dialogPreference?.let {
+        PreferenceDialog(preference = it, onDismissRequest = { screen.dialogPreference = null })
     }
 }
 
@@ -130,14 +138,13 @@ class SourcePreferencesScreen(val sourceId: Long) : Screen() {
  */
 @Stable
 @SuppressLint("RestrictedApi")
-private class ExtensionPreferenceScreen(
+internal class ExtensionPreferenceScreen(
     context: Context,
-    source: Source,
+    val title: String,
     sourcePreferences: SharedPreferences?,
     dialogKey: String?,
+    setupPreferences: (PreferenceScreen) -> Unit,
 ) {
-    val title = source.toString()
-
     // Bumped on every change the library would rebind a preference's view for
     var version by mutableIntStateOf(0)
         private set
@@ -154,7 +161,7 @@ private class ExtensionPreferenceScreen(
         preferenceManager.setOnDisplayPreferenceDialogListener { dialogPreference = it as? DialogPreference }
 
         screen = preferenceManager.createPreferenceScreen(context)
-        (source as? ConfigurableSource)?.setupPreferenceScreen(screen)
+        setupPreferences(screen)
         preferenceManager.setPreferences(screen)
         screen.onAttached()
         observe(screen)
@@ -191,7 +198,7 @@ private class ExtensionPreferenceScreen(
 /**
  * What a preference shows, read once per change so the list redraws when an extension changes a preference.
  */
-private data class PreferenceItem(
+internal data class PreferenceItem(
     val preference: Preference,
     val title: String?,
     val summary: String?,
@@ -313,7 +320,7 @@ private fun EditTextPreferenceDialog(
                 AndroidView(
                     factory = { viewContext ->
                         LinearLayout(viewContext).apply {
-                            val confirmButton = object : Button(viewContext) {
+                            val confirmButton = object : AppCompatButton(viewContext) {
                                 init {
                                     id = android.R.id.button1
                                     visibility = GONE

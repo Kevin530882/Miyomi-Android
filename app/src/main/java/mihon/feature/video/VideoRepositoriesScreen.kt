@@ -23,6 +23,7 @@ import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.openInBrowser
+import eu.kanade.tachiyomi.util.system.toast
 import mihon.app.di.appGraph
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -54,6 +55,7 @@ data object VideoRepositoriesScreen : Screen() {
                 }
             }
         }
+        val browseFile = mihon.feature.extensions.rememberExtensionFilePicker(video = true) { adding = false }
         // Share the comic repository list, add dialog, delete dialog, and clipboard actions.
         ExtensionStoresScreen(
             title = stringResource(R.string.video_repositories_title),
@@ -84,6 +86,7 @@ data object VideoRepositoriesScreen : Screen() {
                     }
                 },
                 storeIndexUrls = repositories.map { it.indexUrl }.toSet(),
+                onBrowse = browseFile,
                 processing = busy,
                 errorMessage = null,
             )
@@ -103,7 +106,7 @@ data object VideoRepositoriesScreen : Screen() {
                         runAction {
                             manager.addRepository(repo)
                             pending = null
-                            manager.refresh()
+                            context.toast("Repository added. Pull to refresh Extensions to load its listing.")
                         }
                     }) { Text("Trust and add") }
                 },

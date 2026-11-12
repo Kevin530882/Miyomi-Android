@@ -1,29 +1,23 @@
 package mihon.feature.video
 
-import androidx.compose.animation.animateContentSize
+import android.content.Context
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,16 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -56,21 +47,25 @@ import eu.kanade.presentation.library.components.CoverTextOverlay
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import mihon.app.di.appGraph
-import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Favorite
-import mihon.icons.materialsymbols.rounded.Sync
-import mihon.icons.materialsymbols.roundedfilled.Favorite
-import mihon.icons.materialsymbols.roundedfilled.PlayArrow
 import java.io.File
 
 /** Every video surface uses the extension's image headers, including hotlink-protected covers. */
 @Composable
-internal fun VideoArtwork(title: VideoTitle, hero: Boolean = false, modifier: Modifier = Modifier) {
+internal fun VideoArtwork(
+    title: VideoTitle,
+    hero: Boolean = false,
+    modifier: Modifier = Modifier,
+    showLoading: Boolean = false,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
+    onImageError: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val installed by context.appGraph.videoExtensions.installed.collectAsStateWithLifecycle()
     val custom = videoCustomCover(context, title).takeIf { it.isFile }
     val primary: Any? = if (hero) title.background ?: custom ?: title.cover else custom ?: title.cover
     var fallback by remember(primary, title.catalogCover) { mutableStateOf(false) }
+    var loading by remember(primary) { mutableStateOf(true) }
     val request = remember(primary, fallback, title.catalogCover, title.customCoverVersion, installed) {
         val headers = NetworkHeaders.Builder()
         val source = installed.flatMap { it.sources }.firstOrNull { it.id == title.sourceId } as? AnimeHttpSource
@@ -86,13 +81,32 @@ internal fun VideoArtwork(title: VideoTitle, hero: Boolean = false, modifier: Mo
             Modifier.size(40.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
         )
-        AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = {
-            fallback = true
-        })
+        if (showLoading && loading) VideoShimmer(Modifier.fillMaxSize())
+        AsyncImage(
+            request,
+            null,
+            Modifier.fillMaxSize(),
+            contentScale = contentScale,
+            alignment = alignment,
+            onSuccess = {
+                loading =
+                    false
+            },
+            onError = {
+                onImageError?.invoke()
+                if (!fallback && title.catalogCover != null &&
+                    title.catalogCover != primary
+                ) {
+                    fallback = true
+                } else {
+                    loading = false
+                }
+            },
+        )
     }
 }
 
-internal fun videoCustomCover(context: android.content.Context, title: VideoTitle) =
+internal fun videoCustomCover(context: Context, title: VideoTitle) =
     File(context.filesDir, "video_covers/${title.id}.png")
 
 @Composable
@@ -101,6 +115,78 @@ internal fun VideoGridItem(title: VideoTitle, modifier: Modifier = Modifier, ope
         Box(Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(4.dp))) {
             VideoArtwork(title, modifier = Modifier.fillMaxSize())
             CoverTextOverlay(title = title.title)
+        }
+    }
+}
+
+@Composable
+internal fun VideoLibraryMembershipDialog(title: VideoTitle, dismiss: () -> Unit, save: (VideoTitle) -> Unit) {
+    if (title.favorite) {
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("Remove from library?") },
+            text = { Text(title.title) },
+            confirmButton = {
+                TextButton(onClick = { save(title.copy(favorite = false, categories = emptyList())) }) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+        )
+    } else {
+        val context = LocalContext.current
+        val graph = context.appGraph
+        val navigator = cafe.adriel.voyager.navigator.LocalNavigator.currentOrThrow
+        var duplicates by remember { mutableStateOf<List<VideoTitle>?>(null) }
+        var addAnyway by rememberSaveable(title.id) { mutableStateOf(false) }
+        androidx.compose.runtime.LaunchedEffect(title.id) { duplicates = graph.videoStore.duplicates(title) }
+        val matches = duplicates
+        if (matches == null) return
+        if (matches.isNotEmpty() && !addAnyway) {
+            var counts by remember { mutableStateOf(emptyMap<Long, Long>()) }
+            val installed by graph.videoExtensions.installed.collectAsStateWithLifecycle()
+            androidx.compose.runtime.LaunchedEffect(matches) {
+                counts = matches.associate { it.id to graph.videoStore.episodes(it.id).size.toLong() }
+            }
+            eu.kanade.presentation.manga.DuplicateMangaDialog(
+                duplicates = matches.map {
+                    tachiyomi.domain.manga.model.MangaWithChapterCount(
+                        it.asManga(),
+                        counts[it.id] ?: 0,
+                    )
+                },
+                onDismissRequest = dismiss,
+                onConfirm = { addAnyway = true },
+                dismissOnConfirm = false,
+                sourceMissing = { manga -> installed.none { it.sources.any { source -> source.id == manga.source } } },
+                onOpenManga = { navigator.push(VideoDetailsScreen(it.id)) },
+                onMigrate = { navigator.push(VideoGlobalSearchScreen(it.title, it.id)) },
+                sourceProvider = { manga ->
+                    val source = installed.flatMap { it.sources }.firstOrNull { it.id == manga.source }
+                    tachiyomi.domain.source.model.StubSource(
+                        manga.source,
+                        source?.lang.orEmpty(),
+                        source?.name ?: manga.source.toString(),
+                    )
+                },
+                coverContent = { manga, modifier ->
+                    VideoArtwork(
+                        matches.first {
+                            it.id == manga.id
+                        },
+                        modifier = modifier.clip(MaterialTheme.shapes.small),
+                    )
+                },
+                countLabel = {
+                    androidx.compose.ui.res.pluralStringResource(
+                        eu.kanade.tachiyomi.R.plurals.video_episode_count,
+                        it,
+                        it,
+                    )
+                },
+            )
+        } else {
+            VideoCategoryDialog(title, dismiss, showRemoveAction = false, save = save)
         }
     }
 }
@@ -167,127 +253,4 @@ internal fun VideoCategoryDialog(
             }) { Text("OK") }
         },
     )
-}
-
-@Composable
-internal fun VideoInfoHeader(
-    title: VideoTitle,
-    resume: VideoEpisode?,
-    library: () -> Unit,
-    editCategories: () -> Unit,
-    cover: () -> Unit,
-    tracking: () -> Unit,
-    play: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            VideoArtwork(
-                title,
-                modifier = Modifier.width(112.dp).aspectRatio(0.67f)
-                    .clip(MaterialTheme.shapes.small).clickable(onClickLabel = "View cover", onClick = cover),
-            )
-            Column(
-                Modifier.weight(1f).height(112.dp / 0.67f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    title.title,
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.titleLarge,
-                    lineHeight = 1.2.em,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 22.sp),
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                listOfNotNull(
-                    title.author?.takeIf {
-                        it.isNotBlank()
-                    },
-                    title.artist?.takeIf { it.isNotBlank() },
-                ).distinct().forEach {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    title.libraryCategories().joinToString(" / "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            VideoInfoAction(
-                if (title.favorite) MaterialSymbols.RoundedFilled.Favorite else MaterialSymbols.Rounded.Favorite,
-                if (title.favorite) "In library" else "Add to library",
-                Modifier.weight(1f),
-                library,
-                editCategories,
-            )
-            VideoInfoAction(MaterialSymbols.Rounded.Sync, "Tracking", Modifier.weight(1f), tracking)
-            FilledTonalButton(
-                onClick = play,
-                enabled = resume != null,
-                modifier = Modifier.weight(2f),
-                shape = RoundedCornerShape(24.dp),
-            ) {
-                Icon(MaterialSymbols.RoundedFilled.PlayArrow, null)
-                Spacer(Modifier.width(6.dp))
-                val number = resume?.number?.takeIf { it >= 0 }?.let {
-                    if (it % 1f ==
-                        0f
-                    ) {
-                        it.toInt().toString()
-                    } else {
-                        it.toString()
-                    }
-                }
-                Text(
-                    if (number ==
-                        null
-                    ) {
-                        "Resume"
-                    } else {
-                        "Resume at episode $number"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-        title.description?.takeIf { it.isNotBlank() }?.let { description ->
-            var expanded by rememberSaveable(title.id) { mutableStateOf(false) }
-            Column(Modifier.animateContentSize()) {
-                Text(
-                    description,
-                    maxLines = if (expanded) Int.MAX_VALUE else 3,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show more") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VideoInfoAction(
-    icon: ImageVector,
-    label: String,
-    modifier: Modifier,
-    click: () -> Unit,
-    longClick: (() -> Unit)? = null,
-) {
-    Column(
-        modifier.combinedClickable(onClick = click, onLongClick = longClick).padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, label)
-        Text(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, maxLines = 2)
-    }
 }

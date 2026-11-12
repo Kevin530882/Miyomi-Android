@@ -77,6 +77,9 @@ fun MangaBottomActionMenu(
     onMarkPreviousAsReadClicked: (() -> Unit)? = null,
     onDownloadClicked: (() -> Unit)? = null,
     onDeleteClicked: (() -> Unit)? = null,
+    markAsReadLabel: String = stringResource(MR.strings.action_mark_as_read),
+    markAsUnreadLabel: String = stringResource(MR.strings.action_mark_as_unread),
+    markPreviousLabel: String = stringResource(MR.strings.action_mark_previous_as_read),
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -130,7 +133,7 @@ fun MangaBottomActionMenu(
                 }
                 if (onMarkAsReadClicked != null) {
                     Button(
-                        title = stringResource(MR.strings.action_mark_as_read),
+                        title = markAsReadLabel,
                         icon = MaterialSymbols.Rounded.DoneAll,
                         toConfirm = confirm[2],
                         onLongClick = { onLongClickItem(2) },
@@ -139,7 +142,7 @@ fun MangaBottomActionMenu(
                 }
                 if (onMarkAsUnreadClicked != null) {
                     Button(
-                        title = stringResource(MR.strings.action_mark_as_unread),
+                        title = markAsUnreadLabel,
                         icon = MaterialSymbols.Rounded.RemoveDone,
                         toConfirm = confirm[3],
                         onLongClick = { onLongClickItem(3) },
@@ -148,7 +151,7 @@ fun MangaBottomActionMenu(
                 }
                 if (onMarkPreviousAsReadClicked != null) {
                     Button(
-                        title = stringResource(MR.strings.action_mark_previous_as_read),
+                        title = markPreviousLabel,
                         icon = CustomMaterialSymbols.Rounded.DonePrevious,
                         toConfirm = confirm[4],
                         onLongClick = { onLongClickItem(4) },

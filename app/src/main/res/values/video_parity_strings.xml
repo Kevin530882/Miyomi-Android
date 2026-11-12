@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_library_screen_title">Video library</string>
+    <string name="video_class_anime">Anime</string>
+    <string name="video_class_movie">Movie/Series</string>
+    <string name="video_class_adult">18+</string>
+    <string name="video_unwatched">Unwatched</string>
+    <string name="video_mark_watched">Mark as watched</string>
+    <string name="video_mark_unwatched">Mark as unwatched</string>
+    <string name="video_mark_previous">Mark previous as watched</string>
+    <string name="video_progress">%1$d%% watched</string>
+    <string name="video_update_category">Update category</string>
+    <string name="video_open_random">Open random entry</string>
+    <string name="video_update_finished">Video library update finished</string>
+    <string name="video_update_errors">Some titles could not be updated</string>
+    <string name="video_details_section">Details</string>
+    <string name="video_rating">Rating: %1$s</string>
+    <string name="video_next_episode">Next episode</string>
+    <string name="video_next_episodes">Next %1$d episodes</string>
+    <string name="video_download_unwatched">Unwatched</string>
+    <string name="video_download_bookmarked">Bookmarked</string>
+    <string name="video_episode_number">Episode %1$s</string>
+    <string name="video_episode_fetch">Episode fetch date</string>
+    <string name="video_upload_date">Upload date</string>
+    <string name="video_source_order">Default order</string>
+    <string name="video_episode_order">Episode number</string>
+    <string name="video_display_name">Episode name</string>
+    <string name="video_empty_category">No videos in this category</string>
+    <string name="video_empty_match">No matching videos</string>
+    <string name="video_download_failed">%1$s: %2$s</string>
+    <string name="video_seasons">Seasons</string>
+    <plurals name="video_episode_count">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+    <string name="video_sort_alpha">Alphabetically</string>
+    <string name="video_sort_total">Total episodes</string>
+    <string name="video_sort_watched">Last watched</string>
+    <string name="video_sort_updated">Last updated</string>
+    <string name="video_sort_unwatched">Unwatched count</string>
+    <string name="video_sort_latest">Latest episode</string>
+    <string name="video_sort_added">Date added</string>
+    <string name="video_sort_random">Random</string>
+    <string name="video_unwatched_badges">Unwatched badges</string>
+    <string name="video_continue_button">Show continue watching button</string>
+    <string name="video_queue_order_episode">Order by episode number</string>
+    <string name="video_queue_order_both">Order by episode / chapter number</string>
+</resources>

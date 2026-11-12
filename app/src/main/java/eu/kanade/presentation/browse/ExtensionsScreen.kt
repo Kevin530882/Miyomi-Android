@@ -85,6 +85,9 @@ fun ExtensionScreen(
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
     onRefresh: () -> Unit,
+    iconProvider: (@Composable (Extension, Modifier) -> Unit)? = null,
+    onOpenStores: (() -> Unit)? = null,
+    onOpenNotLoaded: ((Extension.NotLoaded) -> Unit)? = null,
 ) {
     val navigator = LocalNavigator.currentOrThrow
 
@@ -108,7 +111,7 @@ fun ExtensionScreen(
                         EmptyScreenAction(
                             stringRes = MR.strings.extensionStores,
                             icon = MaterialSymbols.Rounded.Settings,
-                            onClick = { navigator.push(ExtensionStoresScreen()) },
+                            onClick = { onOpenStores?.invoke() ?: navigator.push(ExtensionStoresScreen()) },
                         ),
                     ),
                 )
@@ -116,6 +119,9 @@ fun ExtensionScreen(
             else -> {
                 ExtensionContent(
                     state = state,
+                    iconProvider = iconProvider,
+                    onOpenStores = onOpenStores,
+                    onOpenNotLoaded = onOpenNotLoaded,
                     contentPadding = contentPadding,
                     onLongClickItem = onLongClickItem,
                     onClickItemCancel = onClickItemCancel,
@@ -145,6 +151,9 @@ private fun ExtensionContent(
     onTrustExtension: (Extension.NotLoaded) -> Unit,
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
+    iconProvider: (@Composable (Extension, Modifier) -> Unit)? = null,
+    onOpenStores: (() -> Unit)? = null,
+    onOpenNotLoaded: ((Extension.NotLoaded) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var notLoadedState by remember { mutableStateOf<Extension.NotLoaded?>(null) }
@@ -215,12 +224,13 @@ private fun ExtensionContent(
                 ExtensionItem(
                     modifier = Modifier.animateItem(),
                     item = item,
+                    iconProvider = iconProvider,
                     onClickItem = {
                         when (it) {
                             is Extension.Available -> onInstallExtension(it)
                             is Extension.Loaded -> onOpenExtension(it)
                             is Extension.NotLoaded -> {
-                                notLoadedState = it
+                                if (onOpenNotLoaded != null) onOpenNotLoaded(it) else notLoadedState = it
                             }
                         }
                     },
@@ -230,7 +240,7 @@ private fun ExtensionContent(
                             is Extension.Available -> onOpenWebView(it)
                             is Extension.Loaded -> onOpenExtension(it)
                             is Extension.NotLoaded -> {
-                                notLoadedState = it
+                                if (onOpenNotLoaded != null) onOpenNotLoaded(it) else notLoadedState = it
                             }
                         }
                     },
@@ -249,7 +259,7 @@ private fun ExtensionContent(
                                 if (it.hasUpdate) {
                                     onUpdateExtension(it)
                                 } else {
-                                    notLoadedState = it
+                                    if (onOpenNotLoaded != null) onOpenNotLoaded(it) else notLoadedState = it
                                 }
                             }
                         }
@@ -290,6 +300,7 @@ private fun ExtensionItem(
     onClickItemAction: (Extension) -> Unit,
     onClickItemSecondaryAction: (Extension) -> Unit,
     modifier: Modifier = Modifier,
+    iconProvider: (@Composable (Extension, Modifier) -> Unit)? = null,
 ) {
     val (extension, installStep) = item
     val store = when (extension) {
@@ -302,7 +313,7 @@ private fun ExtensionItem(
         onClickItem = { onClickItem(extension) },
         onLongClickItem = { onLongClickItem(extension) },
         icon = {
-            ExtensionItemIcon(extension = extension, installStep = installStep)
+            ExtensionItemIcon(extension = extension, installStep = installStep, iconProvider = iconProvider)
         },
         action = {
             ExtensionItemActions(
@@ -380,6 +391,7 @@ private fun ExtensionItemIcon(
     extension: Extension,
     installStep: InstallStep,
     modifier: Modifier = Modifier,
+    iconProvider: (@Composable (Extension, Modifier) -> Unit)? = null,
 ) {
     Box(
         modifier = modifier.size(48.dp),
@@ -397,12 +409,18 @@ private fun ExtensionItemIcon(
             targetValue = if (idle) 0.dp else 8.dp,
             label = "iconPadding",
         )
-        ExtensionIcon(
-            extension = extension,
-            modifier = Modifier
-                .matchParentSize()
-                .padding(padding),
-        )
+        if (iconProvider !=
+            null
+        ) {
+            iconProvider(extension, Modifier.matchParentSize().padding(padding))
+        } else {
+            ExtensionIcon(
+                extension = extension,
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(padding),
+            )
+        }
     }
 }
 

@@ -64,6 +64,7 @@ fun MangaChapterListItem(
     onDownloadClick: ((ChapterDownloadAction) -> Unit)?,
     onChapterSwipe: (LibraryPreferences.ChapterSwipeAction) -> Unit,
     modifier: Modifier = Modifier,
+    unreadLabel: String = stringResource(MR.strings.unread),
 ) {
     val start = getSwipeAction(
         action = chapterSwipeStartAction,
@@ -110,7 +111,7 @@ fun MangaChapterListItem(
                     if (!read) {
                         Icon(
                             imageVector = MaterialSymbols.RoundedFilled.Circle,
-                            contentDescription = stringResource(MR.strings.unread),
+                            contentDescription = unreadLabel,
                             modifier = Modifier
                                 .height(8.dp)
                                 .padding(end = 4.dp),

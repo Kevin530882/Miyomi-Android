@@ -3,6 +3,7 @@ package mihon.feature.video
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -18,6 +19,8 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +32,7 @@ import logcat.LogPriority
 import mihon.data.dalvik.DelegateLastClassLoaderCompat
 import mihon.data.extension.service.VideoExtensionStoreService
 import mihon.data.extension.service.extensionResourceUrl
+import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import mihon.feature.extensions.CompiledExtensionPackage
 import mihon.feature.extensions.compiledPackageMetadata
@@ -78,8 +82,13 @@ data class InstalledVideoExtension(
     val error: String? = null,
     val private: Boolean = false,
     val libVersion: Double = 14.0,
-    val icon: android.graphics.Bitmap? = null,
+    val icon: Bitmap? = null,
+    val versionName: String = "",
+    val contentWarning: ContentWarning = ContentWarning.SAFE,
+    val signatures: List<String> = emptyList(),
 )
+
+data class VideoExtensionCatalogState(val loading: Boolean = false, val loaded: Boolean = false)
 
 /** Video repositories and trust are intentionally independent of the comic manager. */
 @Inject
@@ -107,6 +116,8 @@ class VideoExtensionManager(
     val repositories = _repositories.asStateFlow()
     private val _available = MutableStateFlow<List<Extension.Available>>(emptyList())
     val available = _available.asStateFlow()
+    private val _catalogState = MutableStateFlow(VideoExtensionCatalogState())
+    val catalogState = _catalogState.asStateFlow()
     private val _installed = MutableStateFlow<List<InstalledVideoExtension>>(emptyList())
     val installed = _installed.asStateFlow()
     private val _errors = MutableStateFlow<List<String>>(emptyList())
@@ -123,6 +134,11 @@ class VideoExtensionManager(
             }.toSet(),
         )
     val hiddenSources = _hiddenSources.asStateFlow()
+    internal val lastUsedSource = MutableStateFlow(prefs.getLong("last_used_source", -1L))
+    internal fun recordSourceUsed(id: Long) {
+        prefs.edit().putLong("last_used_source", id).apply()
+        lastUsedSource.value = id
+    }
 
     fun toggleSource(sourceId: Long) {
         val current = _hiddenSources.value
@@ -146,11 +162,15 @@ class VideoExtensionManager(
 
     suspend fun addRepository(repository: VideoRepository) = lock.withLock {
         saveRepositories(repositories.value.filterNot { it.indexUrl == repository.indexUrl } + repository)
+        _catalogState.value = _catalogState.value.copy(loaded = false)
     }
 
     suspend fun removeRepository(repository: VideoRepository) {
-        lock.withLock { saveRepositories(repositories.value - repository) }
-        refresh()
+        lock.withLock {
+            saveRepositories(repositories.value - repository)
+            _available.value = available.value.filterNot { it.store.indexUrl == repository.indexUrl }
+        }
+        loadInstalled()
     }
 
     private fun saveRepositories(repos: List<VideoRepository>) {
@@ -158,37 +178,60 @@ class VideoExtensionManager(
         _repositories.value = repos
     }
 
-    suspend fun refresh() = lock.withLock {
-        val failures = mutableListOf<String>()
-        val refreshed = repositories.value.map { repo ->
-            service.fetch(repo.indexUrl).fold(
-                onSuccess = { store ->
-                    if (!store.signingKey.equals(repo.signingKey, ignoreCase = true)) {
-                        failures += "${repo.name}: repository signing key changed"
+    suspend fun ensureAvailableLoaded() = lock.withLock {
+        if (!_catalogState.value.loaded) refreshAvailableLocked()
+    }
+
+    suspend fun refresh() {
+        // Installed sources must be available even while an index request is slow or fails.
+        loadInstalled()
+        lock.withLock { refreshAvailableLocked() }
+    }
+
+    private suspend fun refreshAvailableLocked() {
+        _catalogState.value = _catalogState.value.copy(loading = true)
+        _errors.value = emptyList()
+        try {
+            val failures = mutableListOf<String>()
+            val refreshed = repositories.value.map { repo ->
+                service.fetch(repo.indexUrl).fold(
+                    onSuccess = { store ->
+                        if (!store.signingKey.equals(repo.signingKey, ignoreCase = true)) {
+                            failures += "${repo.name}: repository signing key changed"
+                            repo
+                        } else {
+                            VideoRepository.from(store)
+                        }
+                    },
+                    onFailure = {
+                        failures += "${repo.name}: ${it.message}"
                         repo
-                    } else {
-                        VideoRepository.from(store)
-                    }
-                },
-                onFailure = {
-                    failures += "${repo.name}: ${it.message}"
-                    repo
-                },
+                    },
+                )
+            }.distinctBy { it.indexUrl to it.signingKey }
+            if (refreshed != repositories.value) saveRepositories(refreshed)
+            val listings = refreshed.flatMap { repo ->
+                service.getExtensions(repo.toStore()).fold(
+                    onSuccess = { extensions -> extensions.filter { it.libVersion in SUPPORTED_LIBS } },
+                    onFailure = {
+                        failures += "${repo.name}: ${it.message}"
+                        emptyList()
+                    },
+                )
+            }.filter { it.contentWarning in sourcePreferences.enabledContentWarnings.get() }
+            if (listings.isNotEmpty() || failures.isEmpty()) _available.value = listings
+            _installed.value = withContext(Dispatchers.IO) { loadExtensions() }
+            _errors.value = failures
+            _catalogState.value = _catalogState.value.copy(
+                loaded = _catalogState.value.loaded || failures.isEmpty() || listings.isNotEmpty(),
             )
-        }.distinctBy { it.indexUrl to it.signingKey }
-        if (refreshed != repositories.value) saveRepositories(refreshed)
-        val listings = refreshed.flatMap { repo ->
-            service.getExtensions(repo.toStore()).fold(
-                onSuccess = { extensions -> extensions.filter { it.libVersion in SUPPORTED_LIBS } },
-                onFailure = {
-                    failures += "${repo.name}: ${it.message}"
-                    emptyList()
-                },
-            )
-        }.filter { it.contentWarning in sourcePreferences.enabledContentWarnings.get() }
-        _available.value = listings
-        _installed.value = withContext(Dispatchers.IO) { loadExtensions() }
-        _errors.value = failures
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _errors.value = listOf(e.message ?: "Unable to load available extensions")
+        } finally {
+            _catalogState.value = _catalogState.value.copy(loading = false)
+        }
     }
 
     fun source(id: Long): AnimeSource = installed.value.flatMap { it.sources }.firstOrNull { it.id == id }
@@ -207,7 +250,7 @@ class VideoExtensionManager(
         _installed.value = withContext(Dispatchers.IO) { loadExtensions(forcePackage = pkg) }
     }
 
-    suspend fun install(extension: Extension.Available) = lock.withLock {
+    suspend fun install(extension: Extension.Available, localFile: File? = null) = lock.withLock {
         withContext(Dispatchers.IO) {
             require(
                 repositories.value.any {
@@ -218,22 +261,29 @@ class VideoExtensionManager(
             try {
                 // A failed/oversized transfer never replaces the working extension.
                 staged.delete()
-                network.client.newCall(GET(extensionResourceUrl(extension.apkUrl))).awaitSuccess().use { response ->
-                    require(response.body.contentLength() <= MAX_APK_SIZE) { "Extension APK is too large" }
-                    response.body.byteStream().use { input ->
-                        staged.outputStream().use { output ->
-                            val buffer = ByteArray(8192)
-                            var total = 0L
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= MAX_APK_SIZE) { "Extension APK is too large" }
-                                output.write(buffer, 0, count)
+                if (localFile != null) {
+                    require(localFile.length() in 1..MAX_APK_SIZE) { "Invalid extension file size" }
+                    localFile.copyTo(staged, overwrite = true)
+                } else {
+                    network.client.newCall(GET(extensionResourceUrl(extension.apkUrl))).awaitSuccess().use { response ->
+                        require(response.body.contentLength() <= MAX_APK_SIZE) { "Extension APK is too large" }
+                        response.body.byteStream().use { input ->
+                            staged.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= MAX_APK_SIZE) { "Extension APK is too large" }
+                                    output.write(buffer, 0, count)
+                                }
                             }
                         }
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 unwrapExtensionApk(staged, extension.apkUrl)
                 if (archive(staged) == null) {
                     installCompiled(staged, extension)
@@ -370,17 +420,17 @@ class VideoExtensionManager(
                 require(libVersion(pkg) in SUPPORTED_LIBS) { "Unsupported API ${libVersion(pkg)}" }
                 val app = requireNotNull(pkg.applicationInfo)
                 val metadata = requireNotNull(app.metaData)
-                if (sourcePreferences.applyContentWarningsToInstalled.get()) {
-                    val warning = when {
-                        metadata.getInt("aniyomix.contentWarning") == 2 ||
-                            metadata.getInt(
-                                "tachiyomi.animeextension.nsfw",
-                            ) == 1 -> mihon.domain.extension.model.ContentWarning.NSFW
+                val warning = when {
+                    metadata.getInt("aniyomix.contentWarning") == 2 ||
                         metadata.getInt(
-                            "aniyomix.contentWarning",
-                        ) == 1 -> mihon.domain.extension.model.ContentWarning.MIXED
-                        else -> mihon.domain.extension.model.ContentWarning.SAFE
-                    }
+                            "tachiyomi.animeextension.nsfw",
+                        ) == 1 -> ContentWarning.NSFW
+                    metadata.getInt(
+                        "aniyomix.contentWarning",
+                    ) == 1 -> ContentWarning.MIXED
+                    else -> ContentWarning.SAFE
+                }
+                if (sourcePreferences.applyContentWarningsToInstalled.get()) {
                     require(warning in sourcePreferences.enabledContentWarnings.get()) {
                         "Filtered by content settings"
                     }
@@ -416,6 +466,9 @@ class VideoExtensionManager(
                     sources,
                     private = isPrivate,
                     libVersion = requireNotNull(libVersion(pkg)),
+                    versionName = pkg.versionName.orEmpty(),
+                    contentWarning = warning,
+                    signatures = signatures(pkg),
                     icon = runCatching {
                         context.packageManager.getResourcesForApplication(
                             app,
@@ -471,7 +524,7 @@ class VideoExtensionManager(
                 require(info.libVersion in SUPPORTED_LIBS) { "Unsupported Aniyomi extension API" }
                 if (sourcePreferences.applyContentWarningsToInstalled.get()) {
                     require(
-                        mihon.domain.extension.model.ContentWarning.entries[info.contentWarning] in
+                        ContentWarning.entries[info.contentWarning] in
                             sourcePreferences.enabledContentWarnings.get(),
                     ) { "Filtered by content settings" }
                 }
@@ -499,6 +552,9 @@ class VideoExtensionManager(
                     sources,
                     private = true,
                     libVersion = info.libVersion,
+                    versionName = info.versionName,
+                    contentWarning = ContentWarning.entries[info.contentWarning],
+                    signatures = listOf(info.signingKey),
                 ).also {
                     loadedApks[info.pkg] = LoadedApk(
                         payload.absolutePath,

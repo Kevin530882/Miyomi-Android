@@ -1,6 +1,8 @@
 package eu.kanade.presentation.category.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,8 +12,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.DragHandle
@@ -28,7 +34,26 @@ fun ReorderableCollectionItemScope.CategoryListItem(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onDragHandlePressed: ((Boolean) -> Unit)? = null,
 ) {
+    val onHandlePressed by rememberUpdatedState(onDragHandlePressed)
+    val dragGuard = if (onDragHandlePressed != null) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                onHandlePressed?.invoke(true)
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    onHandlePressed?.invoke(false)
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     ElevatedCard(modifier = modifier) {
         Row(
             modifier = Modifier
@@ -46,6 +71,7 @@ fun ReorderableCollectionItemScope.CategoryListItem(
                 contentDescription = null,
                 modifier = Modifier
                     .padding(MaterialTheme.padding.medium)
+                    .then(dragGuard)
                     .draggableHandle(),
             )
             Text(

@@ -14,6 +14,9 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import java.util.concurrent.TimeUnit
@@ -22,6 +25,10 @@ import kotlin.coroutines.cancellation.CancellationException
 @Inject
 @SingleIn(AppScope::class)
 class VideoLibrary(private val store: VideoStore, private val extensions: VideoExtensionManager) {
+    private val updateLock = Mutex()
+    private val _isUpdating = MutableStateFlow(false)
+    val isUpdating = _isUpdating.asStateFlow()
+
     suspend fun refresh(title: VideoTitle): List<VideoTitle> = withContext(Dispatchers.IO) {
         if (title.sourceId == DIRECT_VIDEO_SOURCE) return@withContext emptyList()
         val source = extensions.source(title.sourceId)
@@ -70,19 +77,31 @@ class VideoLibrary(private val store: VideoStore, private val extensions: VideoE
         }
     }
 
-    suspend fun updateAll(): List<String> {
-        extensions.refresh()
-        return store.favorites().filter { it.updateStrategy == AnimeUpdateStrategy.ALWAYS_UPDATE }.mapNotNull { title ->
-            try {
-                val seasons = refresh(title)
-                // Explicitly saved seasons have their own update subscriptions.
-                seasons.filter { it.favorite }.forEach { refresh(it) }
-                null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                "${title.title}: ${e.message}"
+    suspend fun updateAll(category: String? = null): List<String> {
+        if (!updateLock.tryLock()) return emptyList()
+        _isUpdating.value = true
+        try {
+            extensions.loadInstalled()
+            val errors = store.favorites().filter {
+                it.updateStrategy == AnimeUpdateStrategy.ALWAYS_UPDATE &&
+                    (category == null || category in it.libraryCategories())
+            }.mapNotNull { title ->
+                try {
+                    val seasons = refresh(title)
+                    // Explicitly saved seasons have their own update subscriptions.
+                    seasons.filter { it.favorite }.forEach { refresh(it) }
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    "${title.title}: ${e.message}"
+                }
             }
+            store.recordLibraryUpdate()
+            return errors
+        } finally {
+            _isUpdating.value = false
+            updateLock.unlock()
         }
     }
 }

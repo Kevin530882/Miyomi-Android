@@ -50,6 +50,7 @@ fun MigrateSourceScreen(
     onClickItem: (Source) -> Unit,
     onToggleSortingDirection: () -> Unit,
     onToggleSortingMode: () -> Unit,
+    sourceIcon: (@Composable (Source) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     when {
@@ -67,6 +68,7 @@ fun MigrateSourceScreen(
                     val sourceId = source.id.toString()
                     context.copyToClipboard(sourceId, sourceId)
                 },
+                sourceIcon = sourceIcon,
                 sortingMode = state.sortingMode,
                 onToggleSortingMode = onToggleSortingMode,
                 sortingDirection = state.sortingDirection,
@@ -83,6 +85,7 @@ private fun MigrateSourceList(
     onLongClickItem: (Source) -> Unit,
     sortingMode: SetMigrateSorting.Mode,
     onToggleSortingMode: () -> Unit,
+    sourceIcon: (@Composable (Source) -> Unit)?,
     sortingDirection: SetMigrateSorting.Direction,
     onToggleSortingDirection: () -> Unit,
 ) {
@@ -137,6 +140,7 @@ private fun MigrateSourceList(
                 modifier = Modifier.animateItem(),
                 source = source,
                 count = count,
+                sourceIcon = sourceIcon,
                 onClickItem = { onClickItem(source) },
                 onLongClickItem = { onLongClickItem(source) },
             )
@@ -151,6 +155,7 @@ private fun MigrateSourceItem(
     onClickItem: () -> Unit,
     onLongClickItem: () -> Unit,
     modifier: Modifier = Modifier,
+    sourceIcon: (@Composable (Source) -> Unit)? = null,
 ) {
     BaseSourceItem(
         modifier = modifier,
@@ -158,7 +163,15 @@ private fun MigrateSourceItem(
         showLanguageInContent = source.lang != "",
         onClickItem = onClickItem,
         onLongClickItem = onLongClickItem,
-        icon = { SourceIcon(source = source, modifier = Modifier.size(48.dp)) },
+        icon = {
+            if (sourceIcon !=
+                null
+            ) {
+                sourceIcon(source)
+            } else {
+                SourceIcon(source = source, modifier = Modifier.size(48.dp))
+            }
+        },
         action = {
             BadgeGroup {
                 Badge(text = "$count")

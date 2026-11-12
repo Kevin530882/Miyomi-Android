@@ -1,7 +1,12 @@
 package mihon.feature.video
 
+import androidx.compose.animation.graphics.res.animatedVectorResource
+import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
+import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,15 +26,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,8 +45,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,52 +59,57 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
+import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
+import kotlinx.coroutines.delay
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.automirroredrounded.ArrowForward
-import mihon.icons.materialsymbols.rounded.Refresh
+import mihon.icons.materialsymbols.rounded.Add
+import mihon.icons.materialsymbols.rounded.Check
 import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
 import tachiyomi.presentation.core.components.material.Scaffold
-import kotlin.coroutines.cancellation.CancellationException
 
-private val DubBadge = Regex("\\bdub(?:bed)?\\b", RegexOption.IGNORE_CASE)
-private val SubBadge = Regex("\\bsub(?:bed)?\\b", RegexOption.IGNORE_CASE)
-private val QualityBadge = Regex("\\b(?:2160p|1080p|720p|4K|HD)\\b", RegexOption.IGNORE_CASE)
-private val MovieBadge = Regex("\\bmovie\\b", RegexOption.IGNORE_CASE)
-
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
     val context = LocalContext.current
+    val noEpisodesMessage = stringResource(R.string.video_home_no_episodes)
+    val browseAllLabel = stringResource(R.string.video_home_browse_all)
     val graph = context.appGraph
     val navigator = LocalNavigator.currentOrThrow
     val scope = rememberCoroutineScope()
     val state by graph.videoHome.state.collectAsStateWithLifecycle()
     val library by graph.videoStore.library.collectAsStateWithLifecycle(emptyList())
+    val history by graph.videoStore.history.collectAsStateWithLifecycle(emptyList())
+    val continuing = remember(history) { continueWatching(history) }
     val savedScroll = rememberSaveableStateHolder()
     var playing by remember { mutableStateOf<String?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
-    VideoErrorToast((state.feed.errors + listOfNotNull(state.sourceError, actionError)).firstOrNull())
-    val noEpisodes = stringResource(R.string.video_home_no_episodes)
+    var libraryTitle by remember { mutableStateOf<VideoTitle?>(null) }
     fun open(title: VideoTitle, play: Boolean) {
         if (playing != null) return
         scope.launchUiAction(context) {
             playing = title.url
-            actionError = null
             try {
                 val saved = graph.videoStore.find(title.sourceId, title.url) ?: graph.videoStore.save(title)
                 if (!play) {
@@ -109,14 +124,14 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                         }
                         episodes = graph.videoStore.episodes(saved.id)
                     }
-                    val episode = resumeVideoEpisode(episodes)
-                        ?: error(noEpisodes)
+                    val episode =
+                        history.firstOrNull {
+                            it.title.id == saved.id && it.episode.position > 0 && !it.episode.watched
+                        }?.episode
+                            ?: resumeVideoEpisode(episodes)
+                            ?: error(noEpisodesMessage)
                     context.startActivity(VideoPlayerActivity.intent(context, episode.id))
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                actionError = e.message
             } finally {
                 playing = null
             }
@@ -129,161 +144,264 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
         graph.videoHome.activate()
         VideoLibraryUpdateWorker.schedule(context)
     }
+    libraryTitle?.let { current ->
+        VideoLibraryMembershipDialog(current, { libraryTitle = null }) { updated ->
+            scope.launchUiAction(context) {
+                graph.videoStore.save(updated)
+                libraryTitle = null
+            }
+        }
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
-        Scaffold(topBar = {
-            Column(
-                Modifier.background(
-                    MaterialTheme.colorScheme.background,
-                ).statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.video_home_title),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(enabled = state.selected != null, onClick = {
-                        state.selected?.let { navigator.push(VideoSourceScreen(it.id, startWithSearch = true)) }
-                    }) { Icon(MaterialSymbols.Rounded.Search, stringResource(R.string.video_search_source)) }
-                    TextButton(
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        onClick = {
-                            onOpenLibrary()
-                        },
-                    ) { Text(stringResource(R.string.video_home_my_list)) }
-                    IconButton(
-                        onClick = graph.videoHome::refresh,
-                        enabled =
-                        state.selected != null && !state.feed.loading,
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val heroMaxHeight = maxHeight * 0.6f
+            Scaffold(topBar = {
+                Column {
+                    Row(
+                        Modifier.background(MaterialTheme.colorScheme.background).statusBarsPadding()
+                            .padding(horizontal = VideoHomePadding, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(MaterialSymbols.Rounded.Refresh, stringResource(R.string.video_home_refresh))
+                        Text(
+                            stringResource(R.string.video_home_title),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        IconButton(enabled = state.selected != null, onClick = {
+                            state.selected?.let { navigator.push(VideoSourceScreen(it.id, startWithSearch = true)) }
+                        }) {
+                            Icon(MaterialSymbols.Rounded.Search, stringResource(R.string.video_search_source))
+                        }
+                        IconButton(onClick = onOpenLibrary) {
+                            Icon(
+                                rememberAnimatedVectorPainter(
+                                    AnimatedImageVector.animatedVectorResource(R.drawable.animated_library),
+                                    false,
+                                ),
+                                stringResource(R.string.video_home_my_list),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    Box(Modifier.padding(horizontal = VideoHomePadding).padding(bottom = 12.dp)) {
+                        SourceSelector(state, graph.videoHome::select)
                     }
                 }
-                SourceSelector(state, graph.videoHome::select)
-            }
-        }) { padding ->
-            savedScroll.SaveableStateProvider(state.selected?.key ?: "no-source") {
-                LazyColumn(
-                    state = rememberLazyListState(),
-                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-                    contentPadding = PaddingValues(
-                        top = padding.calculateTopPadding(),
-                        bottom =
-                        padding.calculateBottomPadding() + 28.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    if (state.initializing || (state.feed.loading && state.feed.featured == null)) {
-                        item(key = "loading") { CatalogSkeleton() }
-                    } else if (state.selected == null) {
-                        item(key = "empty") {
-                            CatalogMessage(
-                                stringResource(R.string.video_home_add_sources),
-                                state.sourceError ?: stringResource(R.string.video_home_source_help),
-                            )
-                            TextButton(modifier = Modifier.padding(horizontal = 12.dp), onClick = {
-                                scope.launchUiAction(context) { HomeScreen.openTab(HomeScreen.Tab.Browse()) }
-                            }) { Text(stringResource(R.string.video_home_browse_extensions)) }
+            }) { padding ->
+                savedScroll.SaveableStateProvider(state.selected?.key ?: "no-source") {
+                    val listState = rememberLazyListState()
+                    val heroVisible by remember {
+                        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "hero" } }
+                    }
+                    val atGridEnd by remember {
+                        derivedStateOf {
+                            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key ==
+                                "browse-more"
                         }
                     }
-                    if (state.feed.errors.isNotEmpty() || state.sourceError != null || actionError != null) {
-                        item(key = "errors") {
-                            TextButton(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                enabled = !state.feed.loading,
-                                onClick = graph.videoHome::refresh,
-                            ) {
-                                Text(stringResource(R.string.video_home_retry))
-                            }
-                            val source = graph.videoExtensions.installed.value.flatMap { it.sources }
-                                .firstOrNull { it.id == state.selected?.id }
-                            if (source is eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource) {
-                                TextButton(modifier = Modifier.padding(horizontal = 12.dp), onClick = {
-                                    navigator.push(VideoSourceSettingsScreen(source.id))
-                                }) { Text(stringResource(R.string.video_source_settings)) }
-                            }
-                        }
+                    LaunchedEffect(atGridEnd, state.feed.browsePage) {
+                        if (atGridEnd && state.feed.browseError == null) graph.videoHome.loadMore()
                     }
-                    state.feed.featured?.let { featured ->
-                        item(key = "featured") {
-                            FeaturedVideo(featured, playing == featured.url, playing == null, {
-                                open(featured, true)
-                            }, { open(featured, false) })
-                        }
-                    }
-                    if (state.feed.loading && state.feed.featured != null) {
-                        item(key = "refreshing") {
-                            Text(
-                                stringResource(R.string.video_home_refreshing),
-                                Modifier.padding(horizontal = 20.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (state.selected != null && !state.initializing && !state.feed.loading &&
-                        state.feed.rails.isEmpty() &&
-                        state.feed.errors.isEmpty()
+                    PullToRefreshBox(
+                        isRefreshing = state.feed.loading && state.feed.featured != null,
+                        onRefresh = graph.videoHome::refresh,
+                        modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
                     ) {
-                        item(key = "empty-catalog") {
-                            CatalogMessage(
-                                stringResource(R.string.video_home_empty_catalog),
-                                stringResource(R.string.video_home_try_source),
-                            )
-                        }
-                    }
-                    item(key = "my-list") {
-                        VideoRail(
-                            "My Library",
-                            library.filter { it.sourceId == state.selected?.id },
-                            seeAll = { onOpenLibrary() },
-                        ) { open(it, false) }
-                    }
-                    state.feed.rails.forEach { rail ->
-                        item(key = rail.key) {
-                            val title = when (rail.kind) {
-                                VideoHomeRailKind.POPULAR -> stringResource(R.string.video_home_popular)
-                                VideoHomeRailKind.LATEST -> stringResource(R.string.video_home_recently_added)
-                                VideoHomeRailKind.GENRE -> rail.genre.orEmpty()
-                            }
-                            VideoRail(title, rail.titles, seeAll = {
-                                state.selected?.let {
-                                    navigator.push(
-                                        VideoSourceScreen(
-                                            it.id,
-                                            startWithLatest = rail.kind == VideoHomeRailKind.LATEST,
-                                            categoryLabel = title,
-                                            genre = rail.genre,
-                                        ),
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                bottom =
+                                padding.calculateBottomPadding() + 28.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            val initialLoading =
+                                state.initializing || (state.feed.loading && state.feed.heroTitles.isEmpty())
+                            if (initialLoading || state.feed.heroTitles.isNotEmpty()) {
+                                item(key = "hero") {
+                                    VideoHero(
+                                        state.feed.heroTitles,
+                                        initialLoading,
+                                        heroVisible,
+                                        playing,
+                                        history,
+                                        library,
+                                        heroMaxHeight,
+                                        { open(it, true) },
+                                        { open(it, false) },
+                                        { title ->
+                                            scope.launchUiAction(context) {
+                                                libraryTitle = graph.videoStore.find(title.sourceId, title.url)
+                                                    ?: graph.videoStore.save(title)
+                                            }
+                                        },
                                     )
                                 }
-                            }) { open(it, false) }
-                        }
-                        if (rail.kind == VideoHomeRailKind.LATEST ||
-                            (
-                                rail.kind == VideoHomeRailKind.POPULAR &&
-                                    state.feed.rails.none { it.kind == VideoHomeRailKind.LATEST }
-                                )
-                        ) {
-                            item(key = "see-all") {
-                                Column(
-                                    Modifier.padding(horizontal = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    VideoSectionHeading("See All") {
-                                        state.selected?.let {
-                                            navigator.push(VideoSourceScreen(it.id, categoryLabel = "See All"))
+                            }
+                            if (continuing.isNotEmpty()) {
+                                item(key = "continue-watching") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        VideoSectionHeading(stringResource(R.string.video_home_continue_watching)) {
+                                            navigator.push(ComicHistoryScreen)
+                                        }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = VideoHomePadding),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            items(continuing, key = { it.title.id }) { entry ->
+                                                VideoHomePoster(
+                                                    entry.title,
+                                                    Modifier.width(VideoHomePosterWidth),
+                                                    entry.episode,
+                                                    showEpisodeNumber =
+                                                    !(entry.title.kind == VideoKind.MOVIE && entry.episodeCount == 1) &&
+                                                        entry.title.genre?.contains("Movie", ignoreCase = true) != true,
+                                                ) {
+                                                    context.startActivity(
+                                                        VideoPlayerActivity.intent(context, entry.episode.id),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
-                                    state.feed.seeAll.chunked(3).forEach { row ->
-                                        Row(Modifier.fillMaxWidth()) {
+                                }
+                            }
+                            if (library.isNotEmpty()) {
+                                item(key = "my-library") {
+                                    VideoRail(
+                                        stringResource(R.string.video_library_title),
+                                        library,
+                                        seeAll = onOpenLibrary,
+                                    ) {
+                                        open(it, false)
+                                    }
+                                }
+                            }
+                            if (initialLoading) {
+                                items(2, key = { "rail-loading:$it" }) { VideoRailSkeleton() }
+                            } else {
+                                state.feed.rails.filter { it.kind != VideoHomeRailKind.GENRE }.forEach { rail ->
+                                    val heroUrls = state.feed.heroTitles.map { it.url }.toSet()
+                                    val titles = if (rail.kind ==
+                                        VideoHomeRailKind.POPULAR
+                                    ) {
+                                        rail.titles.filterNot { it.url in heroUrls }
+                                    } else {
+                                        rail.titles
+                                    }
+                                    if (titles.isNotEmpty()) {
+                                        item(key = rail.key) {
+                                            val label = stringResource(
+                                                if (rail.kind ==
+                                                    VideoHomeRailKind.POPULAR
+                                                ) {
+                                                    R.string.video_home_popular
+                                                } else {
+                                                    R.string.video_home_recently_added
+                                                },
+                                            )
+                                            VideoRail(label, titles, seeAll = {
+                                                state.selected?.let {
+                                                    navigator.push(
+                                                        VideoSourceScreen(
+                                                            it.id,
+                                                            startWithLatest =
+                                                            rail.kind == VideoHomeRailKind.LATEST,
+                                                            categoryLabel = label,
+                                                        ),
+                                                    )
+                                                }
+                                            }) { open(it, false) }
+                                        }
+                                    }
+                                }
+                            }
+                            if (!initialLoading &&
+                                (state.feed.errors.isNotEmpty() || state.sourceError != null)
+                            ) {
+                                item(key = "retry") {
+                                    Column(Modifier.padding(horizontal = VideoHomePadding)) {
+                                        Text(
+                                            (state.feed.errors + listOfNotNull(state.sourceError)).joinToString("\n"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                        TextButton(onClick = graph.videoHome::refresh) {
+                                            Text(stringResource(R.string.video_home_retry))
+                                        }
+                                    }
+                                }
+                            }
+                            if (!initialLoading && state.selected == null) {
+                                item(key = "no-source") {
+                                    Column(Modifier.padding(horizontal = VideoHomePadding)) {
+                                        Text(
+                                            stringResource(R.string.video_home_add_sources),
+                                            style = MaterialTheme.typography.titleLarge,
+                                        )
+                                        Text(stringResource(R.string.video_home_source_help))
+                                        TextButton(onClick = {
+                                            scope.launchUiAction(context) {
+                                                HomeScreen.openTab(HomeScreen.Tab.Browse())
+                                            }
+                                        }) { Text(stringResource(R.string.video_home_browse_extensions)) }
+                                    }
+                                }
+                            }
+                            if (initialLoading || state.feed.seeAll.isNotEmpty()) {
+                                item(key = "browse-header") {
+                                    VideoSectionHeading(stringResource(R.string.video_home_browse_all)) {
+                                        state.selected?.let {
+                                            navigator.push(
+                                                VideoSourceScreen(
+                                                    it.id,
+                                                    categoryLabel = browseAllLabel,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (initialLoading) {
+                                    items(2, key = { "grid-loading:$it" }) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = VideoHomePadding),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            repeat(3) {
+                                                VideoShimmer(Modifier.weight(1f).aspectRatio(VIDEO_HOME_POSTER_RATIO))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    items(state.feed.seeAll.chunked(3), key = { "grid:${it.first().url}" }) { row ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = VideoHomePadding),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
                                             row.forEach { title ->
-                                                VideoGridItem(title, Modifier.weight(1f)) { open(title, false) }
+                                                VideoHomePoster(title, Modifier.weight(1f)) { open(title, false) }
                                             }
                                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                }
+                                if (state.feed.browseHasNext) {
+                                    item(key = "browse-more") {
+                                        Box(
+                                            Modifier.fillMaxWidth().height(48.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (state.feed.browseError !=
+                                                null
+                                            ) {
+                                                TextButton(onClick = graph.videoHome::loadMore) {
+                                                    Text(stringResource(R.string.video_home_retry))
+                                                }
+                                            } else {
+                                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                            }
                                         }
                                     }
                                 }
@@ -335,202 +453,186 @@ private fun sourceLabel(source: VideoHomeSource) =
     source.name + source.language.takeIf { it.isNotBlank() }?.let { " (${it.uppercase()})" }.orEmpty()
 
 @Composable
-private fun FeaturedVideo(
-    title: VideoTitle,
-    playing: Boolean,
-    enabled: Boolean,
-    play: () -> Unit,
-    details: () -> Unit,
+private fun VideoHero(
+    titles: List<VideoTitle>,
+    loading: Boolean,
+    active: Boolean,
+    playing: String?,
+    history: List<VideoHistoryEntry>,
+    library: List<VideoTitle>,
+    heightLimit: Dp,
+    play: (VideoTitle) -> Unit,
+    details: (VideoTitle) -> Unit,
+    toggleLibrary: (VideoTitle) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Box(
-            Modifier.fillMaxWidth().height(minOf(maxWidth / 1.15f, 460.dp))
-                .clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
-        ) {
-            VideoArtwork(title, hero = true, Modifier.fillMaxSize())
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.95f)),
-                        startY = 100f,
-                    ),
-                ),
+    val repository = LocalContext.current.appGraph.videoHome
+    val metadata by repository.details.collectAsStateWithLifecycle()
+    val pager = rememberPagerState { if (loading) 1 else titles.size }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val navigator = LocalNavigator.currentOrThrow
+    val tab = LocalTabNavigator.current.current
+    val visible = active && lifecycle == Lifecycle.State.RESUMED && navigator.lastItem == HomeScreen && tab == VideosTab
+    var touching by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, touching, loading, titles.map { "${it.sourceId}:${it.url}" }) {
+        // Do not key on isScrollInProgress: our own animation changes it and cancels itself.
+        if (visible && !loading && !touching) {
+            autoAdvanceVideoHero(
+                pageCount = { pager.pageCount },
+                currentPage = { pager.settledPage },
+                scrolling = { pager.isScrollInProgress },
+                advance = { pager.animateScrollToPage(it) },
             )
-            Column(
-                Modifier.align(Alignment.BottomStart).padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    stringResource(R.string.video_home_featured),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelMedium,
-                    letterSpacing = 1.2.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    title.title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                title.genre?.takeIf {
-                    it.isNotBlank()
-                }?.let {
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = play,
-                        enabled = enabled || playing,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        if (playing) {
-                            CircularProgressIndicator(
-                                Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.background,
-                            )
-                        } else {
-                            Icon(MaterialSymbols.RoundedFilled.PlayArrow, null)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.video_home_play), fontWeight = FontWeight.SemiBold)
-                    }
-                    TextButton(onClick = details, enabled = enabled) {
-                        Text(stringResource(R.string.video_home_details), color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-            }
         }
     }
-}
-
-@Composable
-private fun VideoSectionHeading(label: String, seeAll: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = seeAll).padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            Modifier.weight(1f, fill = false),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(MaterialSymbols.AutoMirroredRounded.ArrowForward, null, Modifier.padding(horizontal = 12.dp))
-    }
-}
-
-@Composable
-private fun VideoRail(label: String, titles: List<VideoTitle>, seeAll: () -> Unit, open: (VideoTitle) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        VideoSectionHeading(label, seeAll)
-        LazyRow(
-            state = rememberLazyListState(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    LaunchedEffect(visible, pager.settledPage, titles, loading) {
+        if (visible && !loading &&
+            titles.isNotEmpty()
         ) {
-            items(titles.take(10), key = { "${it.sourceId}:${it.url}" }) { title ->
-                Box(
-                    Modifier.width(
-                        138.dp,
-                    ).aspectRatio(
-                        0.66f,
-                    ).clip(
-                        RoundedCornerShape(8.dp),
-                    ).background(
-                        MaterialTheme.colorScheme.surfaceContainer,
-                    ).clickable(onClickLabel = stringResource(R.string.video_home_details)) {
-                        open(title)
+            repository.loadDetails(titles[pager.settledPage.coerceAtMost(titles.lastIndex)])
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cardWidth = minOf(maxWidth - (VideoHomePadding + 8.dp) * 2, 420.dp, heightLimit * 3f / 4f)
+        val cardHeight = cardWidth * 4f / 3f
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.width(cardWidth).height(cardHeight).clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            touching = true
+                            try {
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                touching = false
+                            }
+                        }
                     },
-                ) {
-                    VideoArtwork(title, hero = false, Modifier.fillMaxSize())
+                pageSpacing = 16.dp,
+                userScrollEnabled = !loading,
+            ) { page ->
+                val surface = MaterialTheme.colorScheme.surface
+                if (loading) {
+                    VideoShimmer(Modifier.fillMaxSize())
+                } else {
+                    val original = titles[page]
+                    val title = metadata["${original.sourceId}:${original.url}"] ?: original
+                    val inLibrary = library.any { it.sourceId == title.sourceId && it.url == title.url }
                     Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.96f)),
-                                startY = 140f,
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(surface)
+                            .clickable(enabled = playing == null) { details(original) },
+                    ) {
+                        VideoArtwork(
+                            title,
+                            modifier = Modifier.fillMaxSize(),
+                            showLoading = true,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                        )
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    0f to surface.copy(alpha = 0f),
+                                    0.65f to surface.copy(alpha = 0f),
+                                    0.82f to surface.copy(alpha = 0.92f),
+                                    1f to surface,
+                                ),
                             ),
-                        ),
-                    )
-                    Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        videoHomeBadges(title).take(2).forEach { badge ->
-                            Surface(
-                                shape = RoundedCornerShape(3.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ) {
+                        )
+                        Column(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                title.title,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    shadow = androidx.compose.ui.graphics.Shadow(color = surface, blurRadius = 8f),
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val info = videoHeroMetadata(title)
+                            if (info.isNotBlank()) {
                                 Text(
-                                    badge,
-                                    Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    info,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                            val resume = history.any {
+                                it.title.sourceId == title.sourceId && it.title.url == title.url &&
+                                    it.episode.position > 0 && !it.episode.watched
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { play(original) },
+                                    enabled = playing == null,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) {
+                                    Icon(MaterialSymbols.RoundedFilled.PlayArrow, null, Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        stringResource(
+                                            if (resume) R.string.video_home_resume else R.string.video_home_play,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { toggleLibrary(original) },
+                                    enabled = playing == null,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) {
+                                    Icon(
+                                        if (inLibrary) MaterialSymbols.Rounded.Check else MaterialSymbols.Rounded.Add,
+                                        null,
+                                        Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        stringResource(R.string.video_home_my_list),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
-                    Text(
-                        title.title,
-                        Modifier.align(Alignment.BottomStart).padding(10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
-        }
-    }
-}
-
-internal fun videoHomeBadges(title: VideoTitle): List<String> = buildList {
-    val text = "${title.title} ${title.genre.orEmpty()}"
-    if (DubBadge.containsMatchIn(text)) add("Dub")
-    if (SubBadge.containsMatchIn(text)) add("Sub")
-    QualityBadge.find(text)?.value?.let { add(it.uppercase()) }
-    if (MovieBadge.containsMatchIn(title.genre.orEmpty())) add("Movie")
-}
-
-@Composable
-private fun CatalogMessage(title: String, message: String) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun CatalogSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Box(
-            Modifier.fillMaxWidth().padding(
-                horizontal = 20.dp,
-            ).aspectRatio(0.95f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
-        )
-        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(3) {
-                Box(
-                    Modifier.width(
-                        138.dp,
-                    ).height(
-                        206.dp,
-                    ).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
-                )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                repeat(if (loading) 5 else titles.size) { index ->
+                    Box(
+                        Modifier.padding(3.dp).size(6.dp).clip(CircleShape).background(
+                            if (!loading && index == pager.currentPage) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                    )
+                }
             }
         }
     }

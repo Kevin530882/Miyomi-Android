@@ -141,7 +141,7 @@ internal fun LazyListScope.updatesUiItems(
 }
 
 @Composable
-private fun UpdatesUiItem(
+internal fun UpdatesUiItem(
     update: UpdatesWithRelations,
     selected: Boolean,
     readProgress: String?,
@@ -153,6 +153,8 @@ private fun UpdatesUiItem(
     downloadStateProvider: () -> Download.State,
     downloadProgressProvider: () -> Int,
     modifier: Modifier = Modifier,
+    cover: (@Composable () -> Unit)? = null,
+    unreadLabel: String = stringResource(MR.strings.unread),
 ) {
     val haptic = LocalHapticFeedback.current
     val textAlpha = if (update.read) DISABLED_ALPHA else 1f
@@ -171,13 +173,17 @@ private fun UpdatesUiItem(
             .padding(horizontal = MaterialTheme.padding.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MangaCover.Square(
-            modifier = Modifier
-                .padding(vertical = 6.dp)
-                .fillMaxHeight(),
-            data = update.coverData,
-            onClick = onClickCover,
-        )
+        if (cover != null) {
+            cover()
+        } else {
+            MangaCover.Square(
+                modifier = Modifier
+                    .padding(vertical = 6.dp)
+                    .fillMaxHeight(),
+                data = update.coverData,
+                onClick = onClickCover,
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -197,7 +203,7 @@ private fun UpdatesUiItem(
                 if (!update.read) {
                     Icon(
                         imageVector = MaterialSymbols.RoundedFilled.Circle,
-                        contentDescription = stringResource(MR.strings.unread),
+                        contentDescription = unreadLabel,
                         modifier = Modifier
                             .height(8.dp)
                             .padding(end = 4.dp),

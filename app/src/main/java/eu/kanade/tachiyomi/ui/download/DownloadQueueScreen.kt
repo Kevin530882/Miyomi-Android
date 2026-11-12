@@ -57,6 +57,7 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object DownloadQueueScreen : Screen() {
 
     @Composable
@@ -68,15 +69,7 @@ object DownloadQueueScreen : Screen() {
         val scope = rememberCoroutineScope()
         val videoStates by graph.videoDownloads.states.collectAsStateWithLifecycle()
         val videoQueue = videoStates.filterValues { it.state != Download.STATE_COMPLETED }
-        var videoLabels by remember { mutableStateOf(emptyMap<Long, String>()) }
         LaunchedEffect(Unit) { graph.videoDownloads.observe() }
-        LaunchedEffect(videoQueue.keys) {
-            videoLabels = videoQueue.keys.associateWith { id ->
-                val episode = graph.videoStore.episode(id)
-                val title = episode?.let { graph.videoStore.title(it.titleId) }
-                listOfNotNull(title?.title, episode?.name).joinToString(" · ")
-            }
-        }
         val downloadList by viewModel.state.collectAsStateWithLifecycle()
         val downloadCount by remember {
             derivedStateOf {
@@ -151,6 +144,16 @@ object DownloadQueueScreen : Screen() {
                                                     { it.chapter.dateUpload },
                                                     true,
                                                 )
+                                                scope.launchUiAction(context) {
+                                                    val episodes = videoQueue.keys.mapNotNull {
+                                                        graph.videoStore.episode(it)
+                                                    }
+                                                    graph.videoDownloads.reorderQueue(
+                                                        episodes.sortedBy {
+                                                            it.uploaded
+                                                        }.asReversed().map { it.id },
+                                                    )
+                                                }
                                                 closeMenu()
                                             },
                                         )
@@ -161,13 +164,37 @@ object DownloadQueueScreen : Screen() {
                                                     { it.chapter.dateUpload },
                                                     false,
                                                 )
+                                                scope.launchUiAction(context) {
+                                                    val episodes = videoQueue.keys.mapNotNull {
+                                                        graph.videoStore.episode(it)
+                                                    }
+                                                    graph.videoDownloads.reorderQueue(
+                                                        episodes.sortedBy {
+                                                            it.uploaded
+                                                        }.map { it.id },
+                                                    )
+                                                }
                                                 closeMenu()
                                             },
                                         )
                                     },
                                 )
                                 NestedMenuItem(
-                                    text = { Text(text = stringResource(MR.strings.action_order_by_chapter_number)) },
+                                    text = {
+                                        Text(
+                                            if (videoQueue.isEmpty()) {
+                                                stringResource(MR.strings.action_order_by_chapter_number)
+                                            } else {
+                                                androidx.compose.ui.res.stringResource(
+                                                    if (downloadList.isEmpty()) {
+                                                        eu.kanade.tachiyomi.R.string.video_queue_order_episode
+                                                    } else {
+                                                        eu.kanade.tachiyomi.R.string.video_queue_order_both
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    },
                                     children = { closeMenu ->
                                         DropdownMenuItem(
                                             text = { Text(text = stringResource(MR.strings.action_asc)) },
@@ -176,6 +203,16 @@ object DownloadQueueScreen : Screen() {
                                                     { it.chapter.chapterNumber },
                                                     false,
                                                 )
+                                                scope.launchUiAction(context) {
+                                                    val episodes = videoQueue.keys.mapNotNull {
+                                                        graph.videoStore.episode(it)
+                                                    }
+                                                    graph.videoDownloads.reorderQueue(
+                                                        episodes.sortedBy {
+                                                            it.number
+                                                        }.map { it.id },
+                                                    )
+                                                }
                                                 closeMenu()
                                             },
                                         )
@@ -186,6 +223,16 @@ object DownloadQueueScreen : Screen() {
                                                     { it.chapter.chapterNumber },
                                                     true,
                                                 )
+                                                scope.launchUiAction(context) {
+                                                    val episodes = videoQueue.keys.mapNotNull {
+                                                        graph.videoStore.episode(it)
+                                                    }
+                                                    graph.videoDownloads.reorderQueue(
+                                                        episodes.sortedBy {
+                                                            it.number
+                                                        }.asReversed().map { it.id },
+                                                    )
+                                                }
                                                 closeMenu()
                                             },
                                         )
@@ -239,10 +286,10 @@ object DownloadQueueScreen : Screen() {
                     onClick = {
                         if (isRunning) {
                             viewModel.pauseDownloads()
-                            videoQueue.keys.forEach { graph.videoDownloads.pause(it, true) }
+                            graph.videoDownloads.pauseAll(true)
                         } else {
                             viewModel.startDownloads()
-                            videoQueue.keys.forEach { graph.videoDownloads.pause(it, false) }
+                            graph.videoDownloads.pauseAll(false)
                         }
                     },
                     expanded = fabExpanded,
@@ -261,9 +308,11 @@ object DownloadQueueScreen : Screen() {
                 return@Scaffold
             }
 
+            val queueListState = rememberLazyListState()
+            val videoItems = mihon.feature.video.videoDownloadQueueItems(queueListState)
             DownloadQueueList(
                 sections = downloadList,
-                lazyListState = rememberLazyListState(),
+                lazyListState = queueListState,
                 contentPadding = contentPadding,
                 onReorder = viewModel::reorder,
                 onMove = viewModel::move,
@@ -271,64 +320,7 @@ object DownloadQueueScreen : Screen() {
                 onCancel = { viewModel.cancel(listOf(it)) },
                 onCancelSeries = viewModel::cancelSeries,
                 modifier = Modifier.nestedScroll(nestedScrollConnection),
-                videoContent = {
-                    if (videoQueue.isNotEmpty()) {
-                        item(key = "video-queue-header") {
-                            Text("Videos", Modifier.padding(16.dp))
-                        }
-                    }
-                    items(videoQueue.keys.toList(), key = { "video-download:$it" }) { id ->
-                        val state = videoQueue.getValue(id)
-                        ListItem(
-                            headlineContent = { Text(videoLabels[id].orEmpty()) },
-                            supportingContent = {
-                                Text(
-                                    state.error ?: when (state.state) {
-                                        Download.STATE_STOPPED -> "Paused · ${state.percent}%"
-                                        Download.STATE_DOWNLOADING -> "Downloading · ${state.percent}%"
-                                        Download.STATE_REMOVING -> "Removing"
-                                        else -> "Queued · ${state.percent}%"
-                                    },
-                                )
-                            },
-                            trailingContent = {
-                                Row {
-                                    TextButton(onClick = {
-                                        if (state.state ==
-                                            Download.STATE_FAILED
-                                        ) {
-                                            scope.launchUiAction(context) { graph.videoDownloads.retry(id) }
-                                        } else {
-                                            graph.videoDownloads.pause(id, state.state != Download.STATE_STOPPED)
-                                        }
-                                    }) {
-                                        Text(
-                                            if (state.state ==
-                                                Download.STATE_FAILED
-                                            ) {
-                                                "Retry"
-                                            } else if (state.state ==
-                                                Download.STATE_STOPPED
-                                            ) {
-                                                "Resume"
-                                            } else {
-                                                "Pause"
-                                            },
-                                        )
-                                    }
-                                    TextButton(onClick = {
-                                        scope.launchUiAction(context) { graph.videoDownloads.delete(id) }
-                                    }) { Text("Cancel") }
-                                }
-                            },
-                        )
-                    }
-                    if (downloadList.isNotEmpty()) {
-                        item(key = "comic-queue-header") {
-                            Text("Comics", Modifier.padding(16.dp))
-                        }
-                    }
-                },
+                videoContent = videoItems,
             )
         }
     }

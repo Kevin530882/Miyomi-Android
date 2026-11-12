@@ -72,6 +72,7 @@ class DownloadManager(
      * Tells the downloader to pause downloads.
      */
     suspend fun pauseDownloads() {
+        DownloadWorker.pause(context)
         downloader.pause()
     }
 

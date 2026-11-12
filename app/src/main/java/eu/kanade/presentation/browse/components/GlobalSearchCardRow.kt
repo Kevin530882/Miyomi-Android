@@ -30,25 +30,29 @@ fun GlobalSearchCardRow(
     onClick: (Manga) -> Unit,
     onLongClick: (Manga) -> Unit,
 ) {
-    if (titles.isEmpty()) {
+    GlobalSearchCardRow(items = titles) {
+        val title by getManga(it)
+        MangaItem(
+            title = title.title,
+            cover = title.asMangaCover(),
+            isFavorite = title.favorite,
+            onClick = { onClick(title) },
+            onLongClick = { onLongClick(title) },
+        )
+    }
+}
+
+@Composable
+fun <T> GlobalSearchCardRow(items: List<T>, content: @Composable (T) -> Unit) {
+    if (items.isEmpty()) {
         EmptyResultItem()
         return
     }
-
     LazyRow(
         contentPadding = PaddingValues(MaterialTheme.padding.small),
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
     ) {
-        items(titles) {
-            val title by getManga(it)
-            MangaItem(
-                title = title.title,
-                cover = title.asMangaCover(),
-                isFavorite = title.favorite,
-                onClick = { onClick(title) },
-                onLongClick = { onLongClick(title) },
-            )
-        }
+        items(items) { content(it) }
     }
 }
 

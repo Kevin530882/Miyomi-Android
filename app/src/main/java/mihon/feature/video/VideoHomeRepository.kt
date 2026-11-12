@@ -7,7 +7,9 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,8 +45,15 @@ data class VideoHomeFeed(
     val loading: Boolean = false,
     val errors: List<String> = emptyList(),
     val fetchedAt: Long? = null,
+    val browsePage: Int = 1,
+    val browseHasNext: Boolean = false,
+    val browseLoading: Boolean = false,
+    val browseError: String? = null,
 ) {
     val featured: VideoTitle? get() = rails.firstOrNull { it.titles.isNotEmpty() }?.titles?.first()
+    val heroTitles: List<VideoTitle> get() = rails.firstOrNull {
+        it.kind == VideoHomeRailKind.POPULAR
+    }?.titles.orEmpty().take(5)
 
     fun isFresh(now: Long): Boolean = fetchedAt?.let { now - it in 0 until CACHE_DURATION_MS } ?: false
 
@@ -73,6 +82,10 @@ class VideoHomeRepository(
     private val lock = Any()
     private val cache = LinkedHashMap<String, VideoHomeFeed>(8, 0.75f, true)
     private val requests = mutableMapOf<String, Job>()
+    private val browsePagers = mutableMapOf<String, VideoCatalogPager>()
+    private val browseRequests = mutableMapOf<String, Job>()
+    private val _details = MutableStateFlow<Map<String, VideoTitle?>>(emptyMap())
+    val details = _details.asStateFlow()
     private val _state = MutableStateFlow(VideoHomeState())
     val state = _state.asStateFlow()
     private var observing = false
@@ -113,6 +126,8 @@ class VideoHomeRepository(
             }.distinctBy { it.id }.sortedWith(compareBy({ it.name.lowercase() }, { it.language }))
             val validKeys = sources.map { it.key }.toSet()
             cache.keys.retainAll(validKeys)
+            browsePagers.keys.retainAll(validKeys)
+            browseRequests.keys.toList().filterNot { it in validKeys }.forEach { browseRequests.remove(it)?.cancel() }
             requests.keys.toList().filterNot { it in validKeys }.forEach { requests.remove(it)?.cancel() }
             val selected = sources.firstOrNull { it.id == selectedSource.get() } ?: sources.firstOrNull()
             if (selected != null) selectedSource.set(selected.id)
@@ -139,11 +154,101 @@ class VideoHomeRepository(
         }
     }
 
+    internal suspend fun loadDetails(title: VideoTitle) {
+        val key = "${title.sourceId}:${title.url}"
+        if (_details.value.containsKey(key)) return
+        val result = try {
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(30_000) {
+                    val source = extensions.source(title.sourceId)
+                    val details = if (title.fetchType == eu.kanade.tachiyomi.animesource.model.FetchType.Seasons) {
+                        source.getAnimeSeasonUpdate(title.toSource(), emptyList(), true, false).anime
+                    } else {
+                        source.getAnimeEpisodeUpdate(title.toSource(), emptyList(), true, false).anime
+                    }
+                    title.withDetails(details)
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e is VirtualMachineError || e is ThreadDeath) throw e
+            null
+        }
+        synchronized(lock) {
+            _details.value =
+                (_details.value + (key to result)).entries.toList().takeLast(40).associate { it.toPair() }
+        }
+    }
+
+    fun loadMore() {
+        synchronized(lock) {
+            val choice = _state.value.selected ?: return
+            val previous = cache[choice.key] ?: return
+            val pager = browsePagers[choice.key] ?: return
+            if (previous.loading || previous.browseLoading || !previous.browseHasNext ||
+                choice.key in browseRequests
+            ) {
+                return
+            }
+            cache[choice.key] = previous.copy(browseLoading = true, browseError = null)
+            publish()
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val page = pager.page(previous.browsePage + 1)
+                    synchronized(lock) {
+                        if (browsePagers[choice.key] === pager) {
+                            cache[choice.key] =
+                                previous.copy(
+                                    seeAll = (
+                                        previous.seeAll +
+                                            page.animes.map {
+                                                VideoTitle.from(choice.id, it)
+                                            }
+                                        ).distinctBy { it.url },
+                                    browsePage =
+                                    previous.browsePage + 1,
+                                    browseHasNext = page.hasNextPage,
+                                    browseError = null,
+                                )
+                            browseRequests.remove(choice.key)
+                            publish()
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    synchronized(lock) {
+                        if (browsePagers[choice.key] === pager) {
+                            cache[choice.key] = previous.copy(browseError = e.message ?: "Unable to load more videos")
+                            browseRequests.remove(choice.key)
+                            publish()
+                        }
+                    }
+                }
+            }
+            browseRequests[choice.key] = job
+            job.invokeOnCompletion {
+                synchronized(lock) {
+                    if (browseRequests[choice.key] ===
+                        job
+                    ) {
+                        browseRequests.remove(choice.key)
+                    }
+                }
+            }
+            job.start()
+        }
+    }
+
     fun invalidate(sourceId: Long) {
         synchronized(lock) {
             val choice = _state.value.sources.firstOrNull { it.id == sourceId } ?: return
             requests.remove(choice.key)?.cancel()
             cache.remove(choice.key)
+            _details.value = _details.value.filterKeys { !it.startsWith("$sourceId:") }
             publish()
             if (_state.value.selected?.id == sourceId) load(choice, force = true)
         }
@@ -166,12 +271,15 @@ class VideoHomeRepository(
         if (requests.containsKey(choice.key)) return
         val previous = cache[choice.key] ?: VideoHomeFeed()
         if (!force && previous.isFresh(nowMillis())) return
+        browseRequests.remove(choice.key)?.cancel()
         cache[choice.key] = previous.copy(loading = true, errors = emptyList())
         publish()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val source = extensions.source(choice.id)
-                val fetched = fetch(source)
+                val pager = VideoCatalogPager(pageSize = 15) { source.getPopularAnime(it) }
+                synchronized(lock) { browsePagers[choice.key] = pager }
+                val fetched = fetch(source, pager)
                 synchronized(lock) {
                     if (_state.value.sources.any { it.key == choice.key }) {
                         val rails = if (fetched.rails.isEmpty() &&
@@ -217,10 +325,10 @@ class VideoHomeRepository(
         job.start()
     }
 
-    private suspend fun fetch(source: AnimeSource): VideoHomeFeed = coroutineScope {
+    private suspend fun fetch(source: AnimeSource, pager: VideoCatalogPager): VideoHomeFeed = coroutineScope {
         val popular = async {
             listing {
-                val page = VideoCatalogPager(pageSize = 15) { source.getPopularAnime(it) }.page(1)
+                val page = pager.page(1)
                 AnimesPage(page.animes, page.hasNextPage)
             }
         }
@@ -243,6 +351,7 @@ class VideoHomeRepository(
         VideoHomeFeed(
             rails = rails + genres,
             seeAll = popularResult.getOrNull()?.let { titles(source.id, it).take(15) }.orEmpty(),
+            browseHasNext = popularResult.getOrNull()?.hasNextPage ?: false,
             errors = listOfNotNull(
                 popularResult.exceptionOrNull()?.let { "Popular: ${it.message}" },
                 latestResult?.exceptionOrNull()?.let { "Recently added: ${it.message}" },
@@ -251,10 +360,13 @@ class VideoHomeRepository(
     }
 
     private suspend fun listing(fetch: suspend () -> AnimesPage): Result<AnimesPage> = try {
-        Result.success(fetch())
+        Result.success(kotlinx.coroutines.withTimeout(30_000) { fetch() })
+    } catch (e: TimeoutCancellationException) {
+        Result.failure(e)
     } catch (e: CancellationException) {
         throw e
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        if (e is VirtualMachineError || e is ThreadDeath) throw e
         Result.failure(e)
     }
 
@@ -269,6 +381,7 @@ class VideoHomeRepository(
         while (cache.size > 8) {
             val key = cache.keys.firstOrNull { it != _state.value.selected?.key && it !in requests } ?: break
             cache.remove(key)
+            browsePagers.remove(key)
         }
     }
 }

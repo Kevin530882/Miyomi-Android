@@ -4,6 +4,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.domain.source.service.SourcePreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +18,8 @@ class VideoPlayback(
     private val store: VideoStore,
     private val tracking: VideoTrackingClient,
     private val preferences: BasePreferences,
+    private val extensions: VideoExtensionManager,
+    private val sourcePreferences: SourcePreferences,
     @AppCoroutineScope private val scope: CoroutineScope,
 ) {
     private val lock = Mutex()
@@ -30,6 +33,9 @@ class VideoPlayback(
         playedMillis: Long = 0,
     ) = scope.launch {
         if (preferences.incognitoMode.get()) return@launch
+        val sourceId = store.title(episode.titleId)?.sourceId
+        val pkg = extensions.installed.value.firstOrNull { ext -> ext.sources.any { it.id == sourceId } }?.pkg
+        if (pkg in sourcePreferences.incognitoExtensions.get()) return@launch
         lock.withLock {
             val watched = VideoProgress.isWatched(position, duration, ended)
             store.progress(episode.id, position, duration, watched, playedMillis)

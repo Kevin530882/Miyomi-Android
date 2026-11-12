@@ -26,7 +26,6 @@
     <string name="video_home_retry">Try again</string>
     <string name="video_home_featured">Featured on this source</string>
     <string name="video_home_play">Play</string>
-    <string name="video_home_details">Details</string>
     <string name="video_home_popular">Popular</string>
     <string name="video_home_recently_added">Recently added</string>
     <string name="video_home_refreshing">Refreshing catalog…</string>
@@ -36,4 +35,13 @@
     <string name="video_seek_back_feedback">−10 s</string>
     <string name="video_seek_forward_feedback">+10 s</string>
     <string name="video_downloads">Video downloads</string>
+    <string name="video_home_continue_watching">Continue Watching</string>
+    <string name="video_home_browse_all">Browse all</string>
+    <string name="video_home_resume">Resume</string>
+    <string name="video_library_title">My Library</string>
+    <string name="video_extension_browse_file">Browse</string>
+    <string name="video_extensions_loading">Loading available extensions?</string>
+    <string name="video_extensions_failed">Could not load available extensions. Check your connection and try again.</string>
+    <string name="video_extensions_empty">No extensions available. Check your repositories and filters, then try again.</string>
+    <string name="video_extensions_no_matches">No available extensions match this search or filter.</string>
 </resources>
