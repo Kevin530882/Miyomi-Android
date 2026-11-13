@@ -76,6 +76,8 @@ import androidx.lifecycle.compose.currentStateAsState
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
+import dev.zacsweers.metrox.viewmodel.metroViewModel
+import eu.kanade.presentation.components.BackToTopButton
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.presentation.util.launchUiAction
 import eu.kanade.tachiyomi.R
@@ -100,8 +102,9 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
     val navigator = LocalNavigator.currentOrThrow
     val scope = rememberCoroutineScope()
     val state by graph.videoHome.state.collectAsStateWithLifecycle()
-    val library by graph.videoStore.library.collectAsStateWithLifecycle(emptyList())
-    val history by graph.videoStore.history.collectAsStateWithLifecycle(emptyList())
+    val viewModel = metroViewModel<VideoHomeViewModel>()
+    val library by viewModel.library.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
     val continuing = remember(history) { continueWatching(history) }
     val savedScroll = rememberSaveableStateHolder()
     var playing by remember { mutableStateOf<String?>(null) }
@@ -115,21 +118,8 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                 if (!play) {
                     navigator.push(VideoDetailsScreen(saved.id))
                 } else {
-                    var episodes = graph.videoStore.episodes(saved.id)
-                    if (episodes.isEmpty()) {
-                        val seasons = graph.videoLibrary.refresh(saved)
-                        if (seasons.isNotEmpty()) {
-                            navigator.push(VideoDetailsScreen(saved.id))
-                            return@launchUiAction
-                        }
-                        episodes = graph.videoStore.episodes(saved.id)
-                    }
-                    val episode =
-                        history.firstOrNull {
-                            it.title.id == saved.id && it.episode.position > 0 && !it.episode.watched
-                        }?.episode
-                            ?: resumeVideoEpisode(episodes)
-                            ?: error(noEpisodesMessage)
+                    val episodes = graph.videoLibrary.ensureEpisodes(saved)
+                    val episode = resumeVideoEpisode(episodes) ?: error(noEpisodesMessage)
                     context.startActivity(VideoPlayerActivity.intent(context, episode.id))
                 }
             } finally {
@@ -185,17 +175,14 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                             )
                         }
                     }
-                    Box(Modifier.padding(horizontal = VideoHomePadding).padding(bottom = 12.dp)) {
-                        SourceSelector(state, graph.videoHome::select)
-                    }
                 }
             }) { padding ->
                 savedScroll.SaveableStateProvider(state.selected?.key ?: "no-source") {
-                    val listState = rememberLazyListState()
-                    val heroVisible by remember {
+                    val listState = viewModel.scrollState(state.selected?.key ?: "no-source")
+                    val heroVisible by remember(listState) {
                         derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "hero" } }
                     }
-                    val atGridEnd by remember {
+                    val atGridEnd by remember(listState) {
                         derivedStateOf {
                             listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key ==
                                 "browse-more"
@@ -218,6 +205,11 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                             ),
                             verticalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
+                            item(key = "source-selector") {
+                                Box(Modifier.padding(horizontal = VideoHomePadding)) {
+                                    SourceSelector(state, graph.videoHome::select)
+                                }
+                            }
                             val initialLoading =
                                 state.initializing || (state.feed.loading && state.feed.heroTitles.isEmpty())
                             if (initialLoading || state.feed.heroTitles.isNotEmpty()) {
@@ -260,9 +252,7 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                                                     !(entry.title.kind == VideoKind.MOVIE && entry.episodeCount == 1) &&
                                                         entry.title.genre?.contains("Movie", ignoreCase = true) != true,
                                                 ) {
-                                                    context.startActivity(
-                                                        VideoPlayerActivity.intent(context, entry.episode.id),
-                                                    )
+                                                    navigator.push(VideoDetailsScreen(entry.title.id, entry.episode.id))
                                                 }
                                             }
                                         }
@@ -407,6 +397,11 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                                 }
                             }
                         }
+                        BackToTopButton(
+                            listState,
+                            Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                                .padding(bottom = padding.calculateBottomPadding()),
+                        )
                     }
                 }
             }
@@ -565,7 +560,7 @@ private fun VideoHero(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val info = videoHeroMetadata(title)
-                            if (info.isNotBlank()) {
+                            run {
                                 Text(
                                     info,
                                     style = MaterialTheme.typography.bodySmall,
@@ -577,7 +572,7 @@ private fun VideoHero(
                             }
                             val resume = history.any {
                                 it.title.sourceId == title.sourceId && it.title.url == title.url &&
-                                    it.episode.position > 0 && !it.episode.watched
+                                    (it.episode.position > 0 || it.episode.watched)
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(

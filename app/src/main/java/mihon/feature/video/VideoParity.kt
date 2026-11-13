@@ -26,7 +26,7 @@ internal fun VideoTitle.asManga() = tachiyomi.domain.manga.model.Manga.create().
     id = id, source = sourceId, url = url, title = title, author = author, artist = artist,
     description = description, genre = genre?.split(',')?.map { it.trim() }, status = status.toLong(),
     thumbnailUrl = cover, favoriteAt = if (favorite) tachiyomi.domain.manga.model.Manga.UNKNOWN_FAVORITE_AT else null,
-    initialized = initialized, notes = notes,
+    initialized = initialized, notes = notes, chapterFlags = episodeFlags,
 )
 
 // The old studio subtitle was a library classification, including titles saved before kind was set.

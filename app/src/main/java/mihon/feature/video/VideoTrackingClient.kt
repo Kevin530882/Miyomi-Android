@@ -220,8 +220,13 @@ class VideoTrackingClient(
     }
 
     suspend fun recordCompletion(titleId: Long) {
-        val progress = store.episodes(titleId).filter { it.watched && it.number.isFinite() && it.number >= 1 }
-            .maxOfOrNull { floor(it.number.toDouble()).toInt() } ?: return
+        val episodes = store.episodes(titleId)
+        val progress = if (episodes.any { it.seasonOrder > 0 }) {
+            orderedVideoEpisodes(episodes).takeWhile { it.watched }.size
+        } else {
+            episodes.filter { it.watched && it.number.isFinite() && it.number >= 1 }
+                .maxOfOrNull { floor(it.number.toDouble()).toInt() } ?: return
+        }
         store.tracks(titleId).forEach { track ->
             store.updateTrack(titleId, track.trackerId) { current ->
                 if (progress > current.progress) current.copy(progress = progress, dirty = true) else current

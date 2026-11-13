@@ -1,0 +1,9 @@
+<resources>
+    <string name="back_to_top">Back to top</string>
+    <string name="video_episodes">Episodes</string>
+    <string name="video_source_search_hint">Search %1$s</string>
+    <string name="video_source_search">Search</string>
+    <string name="video_source_latest">Latest</string>
+    <string name="video_source_clear_search">Clear search</string>
+    <string name="video_source_refine_search">Refine your search to see more results.</string>
+</resources>

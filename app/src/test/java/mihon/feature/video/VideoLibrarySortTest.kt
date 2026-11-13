@@ -94,7 +94,8 @@ class VideoLibrarySortTest {
             VideoTitle(3, 1, "/c", "Special", seasonNumber = 2.5),
             VideoTitle(4, 1, "/d", "Season 1", seasonNumber = 1.0),
         )
-        orderedVideoSeasons(seasons).map { it.id } shouldBe listOf(4L, 3, 2, 1)
+        // A partially numbered list retains the provider's watching order rather than guessing unknown positions.
+        orderedVideoSeasons(seasons).map { it.id } shouldBe listOf(1L, 2, 3, 4)
         val episodes = listOf(
             episode(1).copy(name = "S2E1", number = -1f, uploaded = Long.MAX_VALUE),
             episode(2).copy(name = "S1E2", number = -1f),

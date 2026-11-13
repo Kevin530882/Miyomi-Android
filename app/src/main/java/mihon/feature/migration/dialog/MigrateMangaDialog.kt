@@ -28,6 +28,7 @@ import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.presentation.components.MigrationDataDialog
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import kotlinx.coroutines.Dispatchers
@@ -71,62 +72,30 @@ internal fun Screen.MigrateMangaDialog(
         return
     }
 
-    AlertDialog(
+    MigrationDataDialog(
         onDismissRequest = onDismissRequest,
-        title = {
-            Text(text = stringResource(MR.strings.migration_dialog_what_to_include))
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
-                state.applicableFlags.fastForEach { flag ->
-                    LabeledCheckbox(
-                        label = stringResource(flag.getLabel()),
-                        checked = flag in state.selectedFlags,
-                        onCheckedChange = { viewModel.toggleSelection(flag) },
-                    )
-                }
+        onShowEntry = onClickTitle,
+        onCopy = {
+            scope.launch(Dispatchers.IO) {
+                viewModel.migrateManga(replace = false)
+                withContext(Dispatchers.Main) { onComplete() }
             }
         },
-        confirmButton = {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
-            ) {
-                TextButton(
-                    onClick = {
-                        onDismissRequest()
-                        onClickTitle()
-                    },
-                ) {
-                    Text(text = stringResource(MR.strings.action_show_manga))
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                TextButton(
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            viewModel.migrateManga(replace = false)
-                            withContext(Dispatchers.Main) { onComplete() }
-                        }
-                    },
-                ) {
-                    Text(text = stringResource(MR.strings.copy))
-                }
-                TextButton(
-                    onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            viewModel.migrateManga(replace = true)
-                            withContext(Dispatchers.Main) { onComplete() }
-                        }
-                    },
-                ) {
-                    Text(text = stringResource(MR.strings.migrate))
-                }
+        onMigrate = {
+            scope.launch(Dispatchers.IO) {
+                viewModel.migrateManga(replace = true)
+                withContext(Dispatchers.Main) { onComplete() }
             }
         },
-    )
+    ) {
+        state.applicableFlags.fastForEach { flag ->
+            LabeledCheckbox(
+                label = stringResource(flag.getLabel()),
+                checked = flag in state.selectedFlags,
+                onCheckedChange = { viewModel.toggleSelection(flag) },
+            )
+        }
+    }
 }
 
 @Inject

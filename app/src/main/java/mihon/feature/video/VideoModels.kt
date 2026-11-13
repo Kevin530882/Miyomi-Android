@@ -53,6 +53,12 @@ data class VideoTitle(
     val categories: List<String> = emptyList(),
     val customCoverVersion: Long = 0,
     val notes: String = "",
+    val episodeFlags: Long = 0L,
+    val parentId: Long? = null,
+    val parentUrl: String? = null,
+    val seasonOrder: Long = 0L,
+    val contentInitialized: Boolean = false,
+    val notifyOnInitialize: Boolean = false,
 ) {
     // Legacy detail parsers return metadata only; url/title may be uninitialized.
     // The catalogue URL remains the identity used for episode requests and saved progress.
@@ -133,6 +139,8 @@ data class VideoEpisode(
     val fetched: Long = 0,
     val lastWatched: Long = 0,
     val bookmark: Boolean = false,
+    val sourceOrder: Long = -1L,
+    val seasonOrder: Long = 0L,
 ) {
     fun toSource() = SEpisode.create().also {
         it.url = url
@@ -213,14 +221,32 @@ private val episodePattern =
 private fun Regex.numberIn(name: String): Double? = find(name)?.groupValues?.drop(1)
     ?.firstNotNullOfOrNull { it.toDoubleOrNull() }
 
-internal fun orderedVideoSeasons(seasons: List<VideoTitle>): List<VideoTitle> = seasons.sortedBy {
-    val number: Double =
-        it.seasonNumber.takeIf { number -> number >= 0 } ?: seasonPattern.numberIn(it.title) ?: Double.MAX_VALUE
-    number
+internal fun orderedVideoSeasons(seasons: List<VideoTitle>): List<VideoTitle> = if (seasons.any {
+        it.seasonOrder > 0
+    }
+) {
+    seasons.sortedBy { it.seasonOrder }
+} else {
+    videoSeasonsInWatchingOrder(seasons)
+}
+
+/** Only reorder a source list by season number when every row has an unambiguous number. */
+internal fun videoSeasonsInWatchingOrder(seasons: List<VideoTitle>): List<VideoTitle> {
+    val numbers = seasons.map {
+        it.seasonNumber.takeIf { number -> number >= 0 } ?: seasonPattern.numberIn(it.title)
+            ?: Regex("""\bpart\s*(\d+(?:\.\d+)?)\b""", RegexOption.IGNORE_CASE).numberIn(it.title)
+    }
+    val ordered = if (numbers.all { it != null } && numbers.distinct().size == numbers.size) {
+        seasons.zip(numbers).sortedBy { it.second }.map { it.first }
+    } else {
+        seasons
+    }
+    return ordered.mapIndexed { index, season -> season.copy(seasonOrder = index.toLong() + 1) }
 }
 
 internal fun orderedVideoEpisodes(episodes: List<VideoEpisode>) = episodes.sortedWith(
-    compareBy<VideoEpisode> { seasonPattern.numberIn(it.name) ?: 0.0 }
+    compareBy<VideoEpisode> { it.seasonOrder }
+        .thenBy { seasonPattern.numberIn(it.name) ?: 0.0 }
         .thenBy {
             val namedEpisode = if (seasonPattern.numberIn(it.name) != null) episodePattern.numberIn(it.name) else null
             namedEpisode ?: it.number.takeIf { number -> number >= 0 }?.toDouble() ?: Double.MAX_VALUE
@@ -228,10 +254,27 @@ internal fun orderedVideoEpisodes(episodes: List<VideoEpisode>) = episodes.sorte
         .thenBy { it.uploaded.takeIf { date -> date > 0 } ?: Long.MAX_VALUE },
 )
 
+/** Normalize providers that return oldest-first batches, retaining the provider's relative source order. */
+internal fun videoEpisodesWithSourceOrder(episodes: List<VideoEpisode>): List<VideoEpisode> {
+    val chronological = orderedVideoEpisodes(episodes).mapIndexed { index, episode -> episode.url to index }.toMap()
+    val known = episodes.filter { it.number >= 0 || it.uploaded > 0 }
+    val oldestFirst =
+        known.size > 1 && chronological.getValue(known.first().url) < chronological.getValue(known.last().url)
+    return episodes.mapIndexed { index, episode ->
+        episode.copy(sourceOrder = (if (oldestFirst) episodes.lastIndex - index else index).toLong())
+    }
+}
+
 internal fun resumeVideoEpisode(episodes: List<VideoEpisode>): VideoEpisode? {
     val ordered = orderedVideoEpisodes(episodes)
-    return ordered.firstOrNull { !it.watched && it.position > 0 }
-        ?: ordered.firstOrNull { !it.watched } ?: ordered.firstOrNull()
+    return ordered.firstOrNull { !it.watched } ?: ordered.firstOrNull()
+}
+
+/** Chronology is independent of display filters, sorting mode, and direction. */
+internal fun previousVideoEpisodes(episodes: List<VideoEpisode>, selectedId: Long): List<VideoEpisode> {
+    val ordered = orderedVideoEpisodes(episodes)
+    val index = ordered.indexOfFirst { it.id == selectedId }
+    return if (index < 0) emptyList() else ordered.take(index)
 }
 
 internal fun adjacentVideoEpisode(episodes: List<VideoEpisode>, currentId: Long, direction: Int): VideoEpisode? {

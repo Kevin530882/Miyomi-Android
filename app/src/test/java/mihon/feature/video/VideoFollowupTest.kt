@@ -114,16 +114,17 @@ class VideoFollowupTest {
         val gate = CompletableDeferred<List<VideoTitle>>()
         coEvery { store.favorites() } coAnswers { gate.await() }
         val library = VideoLibrary(store, extensions)
-        val update = async { library.updateAll() }
+        val update = async { library.update(VideoLibraryUpdateScope.All) }
         runCurrent()
         library.isUpdating.value shouldBe true
-        library.updateAll() shouldBe emptyList()
+        val duplicate = runCatching { library.update(VideoLibraryUpdateScope.All) }.exceptionOrNull()
+        (duplicate is VideoLibraryUpdateAlreadyRunning) shouldBe true
         coVerify(exactly = 1) { store.favorites() }
         update.cancelAndJoin()
         io.mockk.verify(exactly = 0) { store.recordLibraryUpdate() }
         library.isUpdating.value shouldBe false
         coEvery { store.favorites() } returns emptyList()
-        library.updateAll() shouldBe emptyList()
+        library.update(VideoLibraryUpdateScope.All).errors shouldBe emptyList()
         io.mockk.verify(exactly = 1) { store.recordLibraryUpdate() }
         library.isUpdating.value shouldBe false
     }

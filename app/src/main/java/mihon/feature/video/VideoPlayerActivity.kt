@@ -331,7 +331,8 @@ class VideoPlayerActivity : BaseActivity() {
                 episode = current
                 val media = graph.videoStore.title(current.titleId) ?: error("Title was removed")
                 title = media
-                queue = orderedVideoEpisodes(graph.videoStore.episodes(media.id))
+                val parent = graph.videoStore.parentTitle(media.id) ?: media
+                queue = orderedVideoEpisodes(graph.videoStore.episodes(parent.id))
                 switchingEpisode = false
                 val offline = graph.videoDownloads.offline(current.id)
                 val playbackSource = if (offline == null) {

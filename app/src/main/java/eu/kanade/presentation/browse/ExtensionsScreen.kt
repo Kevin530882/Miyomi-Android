@@ -88,10 +88,12 @@ fun ExtensionScreen(
     iconProvider: (@Composable (Extension, Modifier) -> Unit)? = null,
     onOpenStores: (() -> Unit)? = null,
     onOpenNotLoaded: ((Extension.NotLoaded) -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val navigator = LocalNavigator.currentOrThrow
 
     PullRefresh(
+        modifier = modifier,
         refreshing = state.isRefreshing,
         onRefresh = onRefresh,
         enabled = !state.isLoading,

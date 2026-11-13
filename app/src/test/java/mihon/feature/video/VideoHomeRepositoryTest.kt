@@ -94,6 +94,34 @@ class VideoHomeRepositoryTest {
     }
 
     @Test
+    fun `navigation return after cache expiry retains progressively loaded pages`() = runTest {
+        var clock = 0L
+        coEvery { first.getPopularAnime(any()) } answers {
+            val page = firstArg<Int>()
+            AnimesPage((1..20).map { anime("Page $page item $it") }, true)
+        }
+        val home = repository().apply { nowMillis = { clock } }
+        home.activate()
+        runCurrent()
+        val initial = home.state.value.feed
+        // Only the current page and bounded lookahead are fetched during initialization.
+        initial.seeAll.size shouldBe 15
+        coVerify(exactly = 1) { first.getPopularAnime(any()) }
+        home.loadMore()
+        runCurrent()
+        val loaded = home.state.value.feed
+        loaded.seeAll.size shouldBe 30
+        clock = VideoHomeFeed.CACHE_DURATION_MS + 1
+        home.activate()
+        runCurrent()
+        home.state.value.feed shouldBe loaded
+        coVerify(exactly = 2) { first.getPopularAnime(any()) }
+        home.refresh()
+        runCurrent()
+        home.state.value.feed.browsePage shouldBe 1
+    }
+
+    @Test
     fun `a slow previous source cannot overwrite the selected source`() = runTest {
         val gate = CompletableDeferred<AnimesPage>()
         coEvery { first.getPopularAnime(1) } coAnswers { gate.await() }

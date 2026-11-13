@@ -14,9 +14,11 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import java.util.concurrent.TimeUnit
@@ -25,25 +27,68 @@ import kotlin.coroutines.cancellation.CancellationException
 @Inject
 @SingleIn(AppScope::class)
 class VideoLibrary(private val store: VideoStore, private val extensions: VideoExtensionManager) {
+    private val sourceLocks = java.util.concurrent.ConcurrentHashMap<Long, Mutex>()
     private val updateLock = Mutex()
     private val _isUpdating = MutableStateFlow(false)
     val isUpdating = _isUpdating.asStateFlow()
 
     suspend fun refresh(title: VideoTitle): List<VideoTitle> = withContext(Dispatchers.IO) {
         if (title.sourceId == DIRECT_VIDEO_SOURCE) return@withContext emptyList()
+        sourceLocks.getOrPut(title.sourceId) { Mutex() }.withLock {
+            refreshInternal(store.title(title.id) ?: title)
+        }
+    }
+
+    /** Resolve missing seasons before choosing "next"; a missing early season must not be skipped. */
+    suspend fun ensureEpisodes(title: VideoTitle): List<VideoEpisode> {
+        var current = store.title(title.id) ?: title
+        if (!current.contentInitialized && current.sourceId != DIRECT_VIDEO_SOURCE) {
+            refresh(current)
+            current = store.title(title.id) ?: current
+        }
+        if (current.fetchType == FetchType.Seasons) {
+            for (season in store.seasons(current.id).filterNot { it.contentInitialized }) refresh(season)
+        }
+        return store.episodes(current.id)
+    }
+
+    private suspend fun refreshInternal(title: VideoTitle, newSeason: Boolean = false): List<VideoTitle> {
         val source = extensions.source(title.sourceId)
-        if (title.fetchType == FetchType.Seasons) {
-            val result = source.getAnimeSeasonUpdate(title.toSource(), emptyList(), true, true)
-            store.save((store.title(title.id) ?: title).withDetails(result.anime))
-            result.seasons.map { season ->
+        return if (title.fetchType == FetchType.Seasons) {
+            val previous = store.seasons(title.id)
+            val result = source.getAnimeSeasonUpdate(title.toSource(), previous.map { it.toSource() }, true, true)
+            val parent = store.save(
+                (store.title(title.id) ?: title).withDetails(result.anime).copy(
+                    fetchType = FetchType.Seasons,
+                ),
+            )
+            val seasons = result.seasons.distinctBy { it.url }.map { season ->
                 val existing = store.find(title.sourceId, season.url)
-                store.save(
-                    existing?.withDetails(season) ?: VideoTitle.from(title.sourceId, season).copy(
-                        kind = title.kind,
-                        categories = title.categories,
-                    ),
+                existing?.withDetails(season) ?: VideoTitle.from(title.sourceId, season).copy(
+                    kind = title.kind,
+                    categories = title.categories,
                 )
             }
+            val linked = store.syncSeasons(parent, seasons)
+            // One request group at a time through the source's own client/rate limiter. Never fan out seasons.
+            val failures = mutableMapOf<Long, String>()
+            for (season in linked) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                try {
+                    refreshInternal(
+                        season,
+                        newSeason = title.contentInitialized && previous.none {
+                            it.id == season.id
+                        },
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failures[season.id] = "${season.title}: ${e.message}"
+                }
+            }
+            if (failures.isNotEmpty()) throw VideoSeasonRefreshException(failures)
+            linked
         } else {
             val result = source.getAnimeEpisodeUpdate(
                 title.toSource(),
@@ -53,7 +98,8 @@ class VideoLibrary(private val store: VideoStore, private val extensions: VideoE
                 true,
                 true,
             )
-            store.save((store.title(title.id) ?: title).withDetails(result.anime))
+            val updated = store.save((store.title(title.id) ?: title).withDetails(result.anime))
+            if (updated.fetchType == FetchType.Seasons) return refreshInternal(updated)
             store.syncEpisodes(
                 title.id,
                 result.episodes.map { episode ->
@@ -72,33 +118,51 @@ class VideoLibrary(private val store: VideoStore, private val extensions: VideoE
                         },
                     )
                 },
+                newSeason || (title.notifyOnInitialize && !title.contentInitialized),
             )
             emptyList()
         }
     }
 
-    suspend fun updateAll(category: String? = null): List<String> {
-        if (!updateLock.tryLock()) return emptyList()
+    suspend fun update(
+        scope: VideoLibraryUpdateScope,
+        onStarted: suspend () -> Unit = {},
+        onProgress: (VideoLibraryUpdateProgress) -> Unit = {},
+    ): VideoLibraryUpdateResult {
+        if (!updateLock.tryLock()) throw VideoLibraryUpdateAlreadyRunning()
         _isUpdating.value = true
         try {
+            onStarted()
             extensions.loadInstalled()
-            val errors = store.favorites().filter {
-                it.updateStrategy == AnimeUpdateStrategy.ALWAYS_UPDATE &&
-                    (category == null || category in it.libraryCategories())
-            }.mapNotNull { title ->
+            val titles = store.favorites().filter {
+                it.updateStrategy == AnimeUpdateStrategy.ALWAYS_UPDATE && scope.includes(it)
+            }.sortedBy { it.title }
+            val errors = mutableListOf<String>()
+            val updates = mutableListOf<VideoUpdate>()
+            if (titles.isEmpty()) onProgress(VideoLibraryUpdateProgress(0, 0, null))
+            titles.forEachIndexed { index, title ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                onProgress(VideoLibraryUpdateProgress(index, titles.size, title))
+                val latest = store.title(title.id) ?: title
+                if (latest.parentId != null || !latest.favorite || !scope.includes(latest)) {
+                    onProgress(VideoLibraryUpdateProgress(index + 1, titles.size, null))
+                    return@forEachIndexed
+                }
                 try {
-                    val seasons = refresh(title)
-                    // Explicitly saved seasons have their own update subscriptions.
-                    seasons.filter { it.favorite }.forEach { refresh(it) }
-                    null
+                    val previous = store.episodes(title.id).map { it.id }.toSet()
+                    refresh(title)
+                    // Parent episodes aggregate all linked seasons; each library series has one queue entry.
+                    updates += store.episodes(title.id).filter { it.id !in previous && it.fetched > 0 }
+                        .map { VideoUpdate(title, it) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    "${title.title}: ${e.message}"
+                    errors += "${title.title}: ${e.message}"
                 }
+                onProgress(VideoLibraryUpdateProgress(index + 1, titles.size, null))
             }
             store.recordLibraryUpdate()
-            return errors
+            return VideoLibraryUpdateResult(errors, updates)
         } finally {
             _isUpdating.value = false
             updateLock.unlock()
@@ -106,26 +170,5 @@ class VideoLibrary(private val store: VideoStore, private val extensions: VideoE
     }
 }
 
-class VideoLibraryUpdateWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result = try {
-        val errors = applicationContext.appGraph.videoLibrary.updateAll()
-        applicationContext.appGraph.videoTracking.syncPending()
-        if (errors.isEmpty()) Result.success() else Result.retry()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        Result.retry()
-    }
-
-    companion object {
-        fun schedule(context: Context) {
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                "video_library_updates",
-                ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<VideoLibraryUpdateWorker>(12, TimeUnit.HOURS)
-                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                    .build(),
-            )
-        }
-    }
-}
+internal class VideoSeasonRefreshException(val failures: Map<Long, String>) :
+    IllegalStateException(failures.values.joinToString("\n"))

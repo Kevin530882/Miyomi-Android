@@ -126,30 +126,17 @@ fun MangaInfoBox(
     artwork: (@Composable (Modifier) -> Unit)? = null,
 ) {
     Box(modifier = modifier) {
-        // Backdrop
-        val backdropGradientColors = listOf(
-            Color.Transparent,
-            MaterialTheme.colorScheme.background,
-        )
-        if (artwork == null) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(manga)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(colors = backdropGradientColors),
-                        )
-                    }
-                    .blur(4.dp)
-                    .alpha(0.2f),
-            )
+        DetailsHeaderBackground(Modifier.matchParentSize()) { backdropModifier ->
+            if (artwork != null) {
+                artwork(backdropModifier)
+            } else {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(manga).crossfade(true).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = backdropModifier,
+                )
+            }
         }
 
         // Manga & source info

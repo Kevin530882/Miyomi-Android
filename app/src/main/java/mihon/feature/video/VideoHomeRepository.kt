@@ -133,7 +133,10 @@ class VideoHomeRepository(
             if (selected != null) selectedSource.set(selected.id)
             _state.value = _state.value.copy(sources = sources, selected = selected)
             publish()
-            selected?.let { load(it, force = false) }
+            selected?.let {
+                // Re-entering Home must retain every loaded page, even after the freshness interval.
+                if (cache[it.key]?.fetchedAt == null) load(it, force = false)
+            }
         }
     }
 

@@ -21,8 +21,6 @@
     <string name="video_download_bookmarked">Bookmarked</string>
     <string name="video_episode_number">Episode %1$s</string>
     <string name="video_episode_fetch">Episode fetch date</string>
-    <string name="video_upload_date">Upload date</string>
-    <string name="video_source_order">Default order</string>
     <string name="video_episode_order">Episode number</string>
     <string name="video_display_name">Episode name</string>
     <string name="video_empty_category">No videos in this category</string>

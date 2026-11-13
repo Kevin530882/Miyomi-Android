@@ -21,9 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
@@ -59,9 +63,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.exoplayer.offline.Download
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.presentation.components.BackToTopButton
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.library.components.CoverTextOverlay
 import eu.kanade.presentation.library.components.DownloadsBadge
@@ -78,6 +84,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -90,6 +97,7 @@ import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.coroutines.cancellation.CancellationException
@@ -107,11 +115,12 @@ internal fun VideoLibraryContent(onBack: (() -> Unit)? = null) {
     val updateFinishedMessage = androidx.compose.ui.res.stringResource(R.string.video_update_finished)
     val updateErrorsMessage = androidx.compose.ui.res.stringResource(R.string.video_update_errors)
     val haptic = LocalHapticFeedback.current
-    val library by graph.videoStore.library.collectAsStateWithLifecycle(emptyList())
+    val viewModel = metroViewModel<VideoLibraryViewModel>()
+    val library by viewModel.library.collectAsStateWithLifecycle()
     val installed by graph.videoExtensions.installed.collectAsStateWithLifecycle()
     val sources = remember(installed) { installed.flatMap { it.sources }.associateBy { it.id } }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val videoCategories by graph.videoStore.categories.collectAsStateWithLifecycle(emptyList())
+    val videoCategories by viewModel.categories.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -125,7 +134,7 @@ internal fun VideoLibraryContent(onBack: (() -> Unit)? = null) {
             }.getOrDefault(VideoLibrarySettings()).copy(source = null),
         )
     }
-    val entries by graph.videoStore.libraryEntries.collectAsStateWithLifecycle(emptyList())
+    val entries by viewModel.entries.collectAsStateWithLifecycle()
     val downloads by graph.videoDownloads.states.collectAsStateWithLifecycle()
     val visibleEntries = remember(entries, downloads, settings, query) {
         entries.filter { entry ->
@@ -190,21 +199,8 @@ internal fun VideoLibraryContent(onBack: (() -> Unit)? = null) {
     LaunchedEffect(pager.settledPage, videoCategories) {
         videoCategories.getOrNull(pager.settledPage)?.let { preferences.edit().putString("last_category", it).apply() }
     }
-    fun updateLibrary(category: String? = null) {
-        if (graph.videoLibrary.isUpdating.value) {
-            context.toast(MR.strings.update_already_running)
-            return
-        }
-        context.toast(MR.strings.updating_library)
-        scope.launchUiAction(context) {
-            busy = true
-            try {
-                error = graph.videoLibrary.updateAll(category).takeIf { it.isNotEmpty() }?.joinToString("\n")
-                context.toast(if (error == null) updateFinishedMessage else updateErrorsMessage)
-            } finally {
-                busy = false
-            }
-        }
+    fun updateLibrary(requestScope: VideoLibraryUpdateScope = VideoLibraryUpdateScope.All) {
+        scope.launchUiAction(context) { VideoLibraryUpdateWorker.startNow(context, requestScope) }
     }
     LaunchedEffect(Unit) {
         graph.videoDownloads.observe()
@@ -249,11 +245,15 @@ internal fun VideoLibraryContent(onBack: (() -> Unit)? = null) {
                         listOf(
                             AppBar.OverflowAction(
                                 title = stringResource(MR.strings.action_update_library),
-                                onClick = { if (!busy) updateLibrary() },
+                                onClick = { updateLibrary() },
                             ),
                             AppBar.OverflowAction(
                                 title = androidx.compose.ui.res.stringResource(R.string.video_update_category),
-                                onClick = { if (!busy) updateLibrary(videoCategories.getOrNull(pager.currentPage)) },
+                                onClick = {
+                                    videoCategories.getOrNull(pager.currentPage)?.let {
+                                        updateLibrary(VideoLibraryUpdateScope.Category(it))
+                                    }
+                                },
                             ),
                             AppBar.OverflowAction(
                                 title = androidx.compose.ui.res.stringResource(R.string.video_open_random),
@@ -310,153 +310,201 @@ internal fun VideoLibraryContent(onBack: (() -> Unit)? = null) {
                     edgePadding = 8.dp,
                 ) {
                     videoCategories.forEachIndexed { index, category ->
-                        Tab(selected = pager.currentPage == index, onClick = {
-                            scope.launchUiAction(context) { pager.animateScrollToPage(index) }
-                        }, text = {
-                            Text(
-                                if (settings.showCount) {
-                                    "$category (${visibleEntries.count {
-                                        category in it.title.libraryCategories()
-                                    }})"
-                                } else {
-                                    category
-                                },
-                            )
-                        })
+                        Tab(
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurface,
+                            selected = pager.currentPage == index,
+                            onClick = {
+                                scope.launchUiAction(context) { pager.animateScrollToPage(index) }
+                            },
+                            text = {
+                                Text(
+                                    if (settings.showCount) {
+                                        "$category (${visibleEntries.count {
+                                            category in it.title.libraryCategories()
+                                        }})"
+                                    } else {
+                                        category
+                                    },
+                                )
+                            },
+                        )
                     }
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             VideoErrorToast(error)
             HorizontalPager(pager, Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
-                val titles = visibleEntries.map { it.title }.filter {
-                    videoCategories.getOrElse(page) { "Default" } in
-                        it.libraryCategories()
-                }
-                if (titles.isEmpty()) {
-                    Box(Modifier.fillMaxSize().padding(24.dp)) {
-                        Text(
-                            androidx.compose.ui.res.stringResource(
-                                if (query.isNullOrBlank()) {
-                                    R.string.video_empty_category
-                                } else {
-                                    R.string.video_empty_match
-                                },
-                            ),
-                        )
-                    }
-                } else {
-                    @Composable
-                    fun LibraryItem(title: VideoTitle) {
-                        val eps = visibleEntries.firstOrNull { it.title.id == title.id }?.episodes.orEmpty()
-                        val click = {
-                            if (selectedIds.isNotEmpty()) {
-                                toggle(
-                                    title.id,
+                val category = videoCategories.getOrNull(page) ?: return@HorizontalPager
+                var refreshing by remember(category) { mutableStateOf(false) }
+                PullRefresh(
+                    refreshing = refreshing,
+                    enabled = selectedIds.isEmpty(),
+                    onRefresh = {
+                        scope.launchUiAction(context) {
+                            if (!VideoLibraryUpdateWorker.startNow(
+                                    context,
+                                    VideoLibraryUpdateScope.Category(category),
                                 )
-                            } else {
-                                navigator.push(VideoDetailsScreen(title.id)).let {
-                                    Unit
-                                }
+                            ) {
+                                return@launchUiAction
+                            }
+                            refreshing = true
+                            try {
+                                delay(1_000)
+                            } finally {
+                                refreshing = false
                             }
                         }
-                        val longClick = {
-                            toggle(title.id)
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                        val resume = resumeVideoEpisode(eps)
-                        val onContinue: (() -> Unit)? = if (settings.showContinue && resume != null &&
-                            selectedIds.isEmpty()
-                        ) {
-                            ({ context.startActivity(VideoPlayerActivity.intent(context, resume.id)) })
-                        } else {
-                            null
-                        }
-                        val cover = MangaCover(title.id, title.sourceId, title.favorite, title.cover, null)
-                        val artwork: @Composable () -> Unit = {
-                            VideoArtwork(
-                                title,
-                                modifier = (
-                                    if (settings.display ==
-                                        3
-                                    ) {
-                                        Modifier.fillMaxHeight().aspectRatio(1f)
+                    },
+                ) {
+                    val titles = visibleEntries.map { it.title }.filter {
+                        category in
+                            it.libraryCategories()
+                    }
+                    if (titles.isEmpty()) {
+                        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                            Text(
+                                androidx.compose.ui.res.stringResource(
+                                    if (query.isNullOrBlank()) {
+                                        R.string.video_empty_category
                                     } else {
-                                        Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                    }
-                                    ).clip(MaterialTheme.shapes.extraSmall),
-                            )
-                        }
-                        val badges: @Composable RowScope.() -> Unit = {
-                            if (settings.downloadBadge) {
-                                DownloadsBadge(
-                                    eps.count {
-                                        downloads[it.id]?.state ==
-                                            Download.STATE_COMPLETED
+                                        R.string.video_empty_match
                                     },
-                                )
-                            }
-                            if (settings.unwatchedBadge) UnreadBadge(eps.count { !it.watched }.toLong())
-                        }
-                        val languageBadge: @Composable RowScope.() -> Unit = {
-                            if (settings.languageBadge) {
-                                LanguageBadge(false, sources[title.sourceId]?.lang.orEmpty())
-                            }
-                        }
-                        when (settings.display) {
-                            3 -> MangaListItem(
-                                cover,
-                                title.title,
-                                click,
-                                longClick,
-                                {
-                                    badges()
-                                    languageBadge()
-                                },
-                                isSelected =
-                                title.id in selectedIds,
-                                onClickContinueReading = onContinue,
-                                coverContent = artwork,
+                                ),
                             )
-                            1 -> MangaComfortableGridItem(
-                                cover,
-                                title.title,
-                                click,
-                                longClick,
-                                isSelected =
-                                title.id in selectedIds,
-                                onClickContinueReading = onContinue,
-                                coverBadgeStart = badges,
-                                coverBadgeEnd = languageBadge,
-                                coverContent = artwork,
-                            )
-                            else -> MangaCompactGridItem(
-                                cover,
-                                click,
-                                longClick,
-                                isSelected = title.id in selectedIds,
-                                title = title.title.takeIf {
-                                    settings.display ==
-                                        0
-                                },
-                                onClickContinueReading = onContinue,
-                                coverBadgeStart = badges,
-                                coverBadgeEnd = languageBadge,
-                                coverContent = artwork,
-                            )
-                        }
-                    }
-                    if (settings.display == 3) {
-                        LazyColumn {
-                            items(titles.size, key = { titles[it].id }) { index -> LibraryItem(titles[index]) }
                         }
                     } else {
-                        LazyLibraryGrid(
-                            modifier = Modifier.fillMaxSize(),
-                            columns = if (landscape) settings.landscapeColumns else settings.columns,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            items(titles, key = { it.id }) { title -> LibraryItem(title) }
+                        @Composable
+                        fun LibraryItem(title: VideoTitle) {
+                            val eps = visibleEntries.firstOrNull { it.title.id == title.id }?.episodes.orEmpty()
+                            val click = {
+                                if (selectedIds.isNotEmpty()) {
+                                    toggle(
+                                        title.id,
+                                    )
+                                } else {
+                                    navigator.push(VideoDetailsScreen(title.id)).let {
+                                        Unit
+                                    }
+                                }
+                            }
+                            val longClick = {
+                                toggle(title.id)
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            val resume = resumeVideoEpisode(eps)
+                            val onContinue: (() -> Unit)? = if (settings.showContinue && resume != null &&
+                                selectedIds.isEmpty()
+                            ) {
+                                (
+                                    {
+                                        scope.launchUiAction(context) {
+                                            val stored = context.appGraph.videoLibrary.ensureEpisodes(title)
+                                            val next = resumeVideoEpisode(stored)
+                                            next?.let {
+                                                context.startActivity(VideoPlayerActivity.intent(context, it.id))
+                                            }
+                                        }
+                                    }
+                                    )
+                            } else {
+                                null
+                            }
+                            val cover = MangaCover(title.id, title.sourceId, title.favorite, title.cover, null)
+                            val artwork: @Composable () -> Unit = {
+                                VideoArtwork(
+                                    title,
+                                    modifier = (
+                                        if (settings.display ==
+                                            3
+                                        ) {
+                                            Modifier.fillMaxHeight().aspectRatio(1f)
+                                        } else {
+                                            Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                        }
+                                        ).clip(MaterialTheme.shapes.extraSmall),
+                                )
+                            }
+                            val badges: @Composable RowScope.() -> Unit = {
+                                if (settings.downloadBadge) {
+                                    DownloadsBadge(
+                                        eps.count {
+                                            downloads[it.id]?.state ==
+                                                Download.STATE_COMPLETED
+                                        },
+                                    )
+                                }
+                                if (settings.unwatchedBadge) UnreadBadge(eps.count { !it.watched }.toLong())
+                            }
+                            val languageBadge: @Composable RowScope.() -> Unit = {
+                                if (settings.languageBadge) {
+                                    LanguageBadge(false, sources[title.sourceId]?.lang.orEmpty())
+                                }
+                            }
+                            when (settings.display) {
+                                3 -> MangaListItem(
+                                    cover,
+                                    title.title,
+                                    click,
+                                    longClick,
+                                    {
+                                        badges()
+                                        languageBadge()
+                                    },
+                                    isSelected =
+                                    title.id in selectedIds,
+                                    onClickContinueReading = onContinue,
+                                    coverContent = artwork,
+                                )
+                                1 -> MangaComfortableGridItem(
+                                    cover,
+                                    title.title,
+                                    click,
+                                    longClick,
+                                    isSelected =
+                                    title.id in selectedIds,
+                                    onClickContinueReading = onContinue,
+                                    coverBadgeStart = badges,
+                                    coverBadgeEnd = languageBadge,
+                                    coverContent = artwork,
+                                )
+                                else -> MangaCompactGridItem(
+                                    cover,
+                                    click,
+                                    longClick,
+                                    isSelected = title.id in selectedIds,
+                                    title = title.title.takeIf {
+                                        settings.display ==
+                                            0
+                                    },
+                                    onClickContinueReading = onContinue,
+                                    coverBadgeStart = badges,
+                                    coverBadgeEnd = languageBadge,
+                                    coverContent = artwork,
+                                )
+                            }
+                        }
+                        val scroll = viewModel.scrollState(category)
+                        val listState = scroll.list
+                        val gridState = scroll.grid
+                        Box(Modifier.fillMaxSize()) {
+                            if (settings.display == 3) {
+                                LazyColumn(state = listState) {
+                                    items(titles.size, key = { titles[it].id }) { index -> LibraryItem(titles[index]) }
+                                }
+                                BackToTopButton(listState, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                            } else {
+                                LazyLibraryGrid(
+                                    modifier = Modifier.fillMaxSize(),
+                                    state = gridState,
+                                    columns = if (landscape) settings.landscapeColumns else settings.columns,
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    items(titles, key = { it.id }) { title -> LibraryItem(title) }
+                                }
+                                BackToTopButton(gridState, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                            }
                         }
                     }
                 }

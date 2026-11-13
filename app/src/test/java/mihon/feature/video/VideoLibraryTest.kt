@@ -11,6 +11,11 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -32,6 +37,23 @@ class VideoLibraryTest {
 
     init {
         coEvery { store.title(any()) } returns null
+        coEvery { store.seasons(any()) } returns emptyList()
+        coEvery { store.syncSeasons(any(), any()) } answers {
+            val parent = firstArg<VideoTitle>()
+            videoSeasonsInWatchingOrder(secondArg()).mapIndexed { index, season ->
+                season.copy(
+                    id = season.id.takeIf {
+                        it != 0L
+                    } ?: (100L + index),
+                    parentId = parent.id,
+                    favorite = false,
+                )
+            }
+        }
+        coEvery { store.episodes(any()) } returns emptyList()
+        coEvery { store.syncEpisodes(any(), any(), any()) } returns Unit
+        coEvery { source.getAnimeEpisodeUpdate(any(), any(), true, true) } returns
+            SAnimeEpisodeUpdate(SAnime.create(), emptyList())
     }
 
     @Test
@@ -135,7 +157,7 @@ class VideoLibraryTest {
     }
 
     @Test
-    fun `parent season refresh retains a saved season's categories and membership`() = runTest {
+    fun `parent refresh retains season identity and categories while consolidating membership`() = runTest {
         val parent = title.copy(fetchType = FetchType.Seasons)
         val saved = title.copy(id = 99, url = "/series/season-1", categories = listOf("TV", "18+"))
         val season = SAnime.create().apply {
@@ -148,7 +170,7 @@ class VideoLibraryTest {
         coEvery { store.save(any()) } answers { firstArg() }
         val refreshed = VideoLibrary(store, manager).refresh(parent).single()
         refreshed.id shouldBe saved.id
-        refreshed.favorite shouldBe true
+        refreshed.favorite shouldBe false
         refreshed.categories shouldBe saved.categories
     }
 
@@ -164,5 +186,102 @@ class VideoLibraryTest {
         coEvery { store.syncEpisodes(any(), any()) } returns Unit
         VideoLibrary(store, manager).refresh(before)
         coVerify { store.save(match { it.favorite && it.categories == listOf("18+") }) }
+    }
+
+    @Test
+    fun `category updates never widen to Default or custom neighbors or recurse into another category`() = runTest {
+        val parent = title.copy(id = 1, categories = listOf("Weekend"), fetchType = FetchType.Seasons)
+        val other = title.copy(id = 2, categories = listOf("Other"))
+        val default = title.copy(id = 3, kind = VideoKind.DEFAULT, categories = emptyList())
+        coEvery { manager.loadInstalled() } returns Unit
+        coEvery { store.favorites() } returns listOf(parent, other, default)
+        coEvery { store.episodes(any()) } returns emptyList()
+        every { store.recordLibraryUpdate() } returns Unit
+        val library = spyk(VideoLibrary(store, manager))
+        coEvery { library.refresh(parent) } returns listOf(other)
+        coEvery { library.refresh(other) } returns emptyList()
+        coEvery { library.refresh(default) } returns emptyList()
+        val progress = mutableListOf<VideoLibraryUpdateProgress>()
+        library.update(VideoLibraryUpdateScope.Category("Weekend"), onProgress = { progress += it })
+        coVerify(exactly = 1) { library.refresh(parent) }
+        coVerify(exactly = 0) { library.refresh(other) }
+        coVerify(exactly = 0) { library.refresh(default) }
+        progress.last().current shouldBe 1
+        progress.last().total shouldBe 1
+        library.update(VideoLibraryUpdateScope.Category("Default"))
+        coVerify(exactly = 1) { library.refresh(default) }
+        coVerify(exactly = 0) { library.refresh(other) }
+        library.update(VideoLibraryUpdateScope.All)
+        coVerify(exactly = 1) { library.refresh(other) }
+    }
+
+    @Test
+    fun `series refresh processes every season sequentially and continues after a section fails`() = runTest {
+        val parent = title.copy(fetchType = FetchType.Seasons, contentInitialized = true)
+        val first = SAnime.create().apply {
+            url = "/one"
+            title = "Season 1"
+        }
+        val second = SAnime.create().apply {
+            url = "/two"
+            title = "Season 2"
+        }
+        coEvery { source.getAnimeSeasonUpdate(any(), any(), true, true) } returns
+            SAnimeSeasonUpdate(SAnime.create(), listOf(first, second))
+        coEvery { store.find(7, any()) } returns null
+        coEvery { store.save(any()) } answers { firstArg() }
+        val calls = mutableListOf<String>()
+        coEvery { source.getAnimeEpisodeUpdate(any(), any(), true, true) } coAnswers {
+            val anime = firstArg<SAnime>()
+            calls += anime.url
+            if (anime.url == "/one") error("Offline season")
+            SAnimeEpisodeUpdate(anime, emptyList())
+        }
+        val failure = runCatching { VideoLibrary(store, manager).refresh(parent) }.exceptionOrNull()
+        (failure is VideoSeasonRefreshException) shouldBe true
+        calls shouldBe listOf("/one", "/two")
+        coVerify { store.syncEpisodes(101, emptyList(), true) }
+    }
+
+    @Test
+    fun `resume initialization fetches only missing seasons before choosing a next episode`() = runTest {
+        val parent = title.copy(fetchType = FetchType.Seasons, contentInitialized = true)
+        val cached = title.copy(id = 11, url = "/cached", contentInitialized = true, parentId = parent.id)
+        val missing = cached.copy(id = 12, url = "/missing", contentInitialized = false)
+        coEvery { store.title(parent.id) } returns parent
+        coEvery { store.seasons(parent.id) } returns listOf(cached, missing)
+        val library = spyk(VideoLibrary(store, manager))
+        coEvery { library.refresh(missing) } returns emptyList()
+        library.ensureEpisodes(parent)
+        coVerify(exactly = 0) { library.refresh(parent) }
+        coVerify(exactly = 0) { library.refresh(cached) }
+        coVerify(exactly = 1) { library.refresh(missing) }
+        coEvery { library.refresh(missing) } throws IllegalStateException("Offline")
+        runCatching { library.ensureEpisodes(parent) }.exceptionOrNull()?.message shouldBe "Offline"
+    }
+
+    @Test
+    fun `cancel releases the updater lock and concurrent requests do not start a second update`() = runTest {
+        coEvery { manager.loadInstalled() } returns Unit
+        coEvery { store.favorites() } returns listOf(title)
+        coEvery { store.episodes(any()) } returns emptyList()
+        every { store.recordLibraryUpdate() } returns Unit
+        val library = spyk(VideoLibrary(store, manager))
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<List<VideoTitle>>()
+        coEvery { library.refresh(title) } coAnswers {
+            started.complete(Unit)
+            gate.await()
+        }
+        val update = launch { library.update(VideoLibraryUpdateScope.All) }
+        started.await()
+        library.isUpdating.value shouldBe true
+        val rejected = runCatching { library.update(VideoLibraryUpdateScope.All) }.exceptionOrNull()
+        (rejected is VideoLibraryUpdateAlreadyRunning) shouldBe true
+        update.cancelAndJoin()
+        library.isUpdating.value shouldBe false
+        coEvery { library.refresh(title) } returns emptyList()
+        library.update(VideoLibraryUpdateScope.All).errors shouldBe emptyList()
+        library.isUpdating.value shouldBe false
     }
 }

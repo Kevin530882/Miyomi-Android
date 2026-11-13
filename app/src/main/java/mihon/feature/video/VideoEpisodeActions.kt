@@ -109,32 +109,44 @@ internal fun VideoEpisodeSelectionBar(
     selected: List<VideoUpdate>,
     actions: VideoEpisodeActions,
     modifier: Modifier = Modifier,
+    onAction: () -> Unit,
     previous: (() -> Unit)? = null,
 ) {
     val states by LocalContext.current.appGraph.videoDownloads.states.collectAsStateWithLifecycle()
+    fun perform(action: () -> Unit) {
+        try {
+            action()
+        } finally {
+            onAction()
+        }
+    }
     MangaBottomActionMenu(
         visible = selected.isNotEmpty(),
         modifier = modifier,
-        onBookmarkClicked = { actions.bookmark(selected, true) }.takeIf { selected.any { !it.episode.bookmark } },
-        onRemoveBookmarkClicked = { actions.bookmark(selected, false) }.takeIf {
+        onBookmarkClicked = {
+            perform { actions.bookmark(selected, true) }
+        }.takeIf { selected.any { !it.episode.bookmark } },
+        onRemoveBookmarkClicked = { perform { actions.bookmark(selected, false) } }.takeIf {
             selected.isNotEmpty() &&
                 selected.all { it.episode.bookmark }
         },
-        onMarkAsReadClicked = { actions.watched(selected, true) }.takeIf { selected.any { !it.episode.watched } },
-        onMarkAsUnreadClicked = { actions.watched(selected, false) }.takeIf {
+        onMarkAsReadClicked = {
+            perform { actions.watched(selected, true) }
+        }.takeIf { selected.any { !it.episode.watched } },
+        onMarkAsUnreadClicked = { perform { actions.watched(selected, false) } }.takeIf {
             selected.any {
                 it.episode.watched ||
                     it.episode.position > 0
             }
         },
-        onMarkPreviousAsReadClicked = previous,
-        onDownloadClicked = { actions.download(selected) }.takeIf {
+        onMarkPreviousAsReadClicked = previous?.let { action -> { perform(action) } },
+        onDownloadClicked = { perform { actions.download(selected) } }.takeIf {
             selected.any {
                 states[it.episode.id]?.state !=
                     Download.STATE_COMPLETED
             }
         },
-        onDeleteClicked = { actions.deleteRequests = selected }.takeIf {
+        onDeleteClicked = { perform { actions.deleteRequests = selected } }.takeIf {
             selected.any {
                 states[it.episode.id]?.state ==
                     Download.STATE_COMPLETED

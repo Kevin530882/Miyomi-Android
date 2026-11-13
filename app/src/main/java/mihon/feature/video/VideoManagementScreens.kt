@@ -54,6 +54,7 @@ import eu.kanade.presentation.browse.components.label
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.presentation.components.MigrationDataDialog
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.library.components.MangaComfortableGridItem
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
@@ -80,6 +81,7 @@ import mihon.icons.materialsymbols.rounded.Settings
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.LabeledCheckbox
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.util.collectAsState
 import kotlin.coroutines.cancellation.CancellationException
@@ -486,91 +488,87 @@ internal fun VideoMigrationDialogs(
     val scope = rememberCoroutineScope()
     var seasonChoices by remember { mutableStateOf(emptyList<VideoTitle>()) }
     var migrating by remember { mutableStateOf(false) }
-    var copy by rememberSaveable { mutableStateOf(false) }
     var progress by rememberSaveable { mutableStateOf(true) }
     var categories by rememberSaveable { mutableStateOf(true) }
-    var tracking by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(candidate?.sourceId, candidate?.url) {
+        progress = true
+        categories = true
+    }
     candidate?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!migrating) onCandidate(null) },
-            title = { Text("Migrate to ${target.title}?") },
-            text = {
-                Column {
-                    Text(
-                        "Episode progress is matched by episode number or name. " +
-                            "The original history and files are preserved.",
+        fun migrate(copy: Boolean) {
+            if (migrating) return
+            migrating = true
+            scope.launchUiAction(context) {
+                try {
+                    val saved = graph.videoStore.find(target.sourceId, target.url)
+                        ?: graph.videoStore.save(target)
+                    val seasons = graph.videoLibrary.refresh(saved)
+                    if (seasons.isNotEmpty() && graph.videoStore.episodes(migrateTitleId).isNotEmpty()) {
+                        onCandidate(null)
+                        seasonChoices = orderedVideoSeasons(seasons)
+                        return@launchUiAction
+                    }
+                    graph.videoStore.migrate(
+                        migrateTitleId,
+                        saved.id,
+                        copy,
+                        progress,
+                        categories,
+                        true,
                     )
-                    Row {
-                        Checkbox(progress, { progress = it })
-                        Text("Watch progress")
+                    onCandidate(null)
+                    val next = remainingTitleIds.firstOrNull()?.let { graph.videoStore.title(it) }
+                    if (next !=
+                        null
+                    ) {
+                        navigator.replace(
+                            VideoGlobalSearchScreen(
+                                next.title,
+                                next.id,
+                                remainingTitleIds.drop(1),
+                                selectedSourceIds,
+                            ),
+                        )
+                    } else {
+                        navigator.replace(VideoDetailsScreen(saved.id))
                     }
-                    Row {
-                        Checkbox(categories, { categories = it })
-                        Text("Categories")
-                    }
-                    Row {
-                        Checkbox(tracking, { tracking = it })
-                        Text("Tracking")
-                    }
-                    Row {
-                        Checkbox(copy, { copy = it })
-                        Text("Keep original in library (copy)")
-                    }
-                    if (migrating) CircularProgressIndicator()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    context.toast(e.message)
+                } finally {
+                    migrating = false
+                }
+            }
+        }
+        MigrationDataDialog(
+            onDismissRequest = { onCandidate(null) },
+            onShowEntry = {
+                scope.launchUiAction(context) {
+                    val saved = graph.videoStore.find(target.sourceId, target.url) ?: graph.videoStore.save(target)
+                    navigator.push(VideoDetailsScreen(saved.id))
                 }
             },
-            confirmButton = {
-                TextButton(enabled = !migrating, onClick = {
-                    migrating = true
-                    scope.launchUiAction(context) {
-                        try {
-                            val saved = graph.videoStore.find(target.sourceId, target.url)
-                                ?: graph.videoStore.save(target)
-                            val seasons = graph.videoLibrary.refresh(saved)
-                            if (seasons.isNotEmpty() && graph.videoStore.episodes(migrateTitleId).isNotEmpty()) {
-                                onCandidate(null)
-                                seasonChoices = orderedVideoSeasons(seasons)
-                                return@launchUiAction
-                            }
-                            graph.videoStore.migrate(
-                                migrateTitleId,
-                                saved.id,
-                                copy,
-                                progress,
-                                categories,
-                                tracking,
-                            )
-                            onCandidate(null)
-                            val next = remainingTitleIds.firstOrNull()?.let { graph.videoStore.title(it) }
-                            if (next !=
-                                null
-                            ) {
-                                navigator.replace(
-                                    VideoGlobalSearchScreen(
-                                        next.title,
-                                        next.id,
-                                        remainingTitleIds.drop(1),
-                                        selectedSourceIds,
-                                    ),
-                                )
-                            } else {
-                                navigator.replace(VideoDetailsScreen(saved.id))
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            context.toast(e.message)
-                        } finally {
-                            migrating = false
-                        }
-                    }
-                }) { Text("Migrate") }
-            },
-            dismissButton = {
-                TextButton(enabled = !migrating, onClick = { onCandidate(null) }) { Text("Cancel") }
-            },
-        )
+            onCopy = { migrate(true) },
+            onMigrate = { migrate(false) },
+            enabled = !migrating,
+        ) {
+            LabeledCheckbox(
+                label = androidx.compose.ui.res.stringResource(eu.kanade.tachiyomi.R.string.video_episodes),
+                checked = progress,
+                enabled = !migrating,
+                onCheckedChange = { progress = it },
+            )
+            LabeledCheckbox(
+                label = tachiyomi.presentation.core.i18n.stringResource(MR.strings.categories),
+                checked = categories,
+                enabled = !migrating,
+                onCheckedChange = { categories = it },
+            )
+            if (migrating) CircularProgressIndicator()
+        }
     }
+
     if (seasonChoices.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { seasonChoices = emptyList() },

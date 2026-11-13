@@ -110,21 +110,8 @@ data object UnifiedUpdatesTab : Tab {
         val state = rememberPagerState { 2 }
         val scope = rememberCoroutineScope()
         fun refreshVideos() {
-            if (videoState.busy || videoUpdating) return
-            videoState = videoState.copy(busy = true, error = null)
             scope.launch {
-                try {
-                    videoState = videoState.copy(
-                        error = graph.videoLibrary.updateAll()
-                            .takeIf { it.isNotEmpty() }?.joinToString("\n"),
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    videoState = videoState.copy(error = e.message)
-                } finally {
-                    videoState = videoState.copy(busy = false)
-                }
+                VideoLibraryUpdateWorker.startNow(context, VideoLibraryUpdateScope.All)
             }
         }
         LaunchedEffect(state.currentPage, videoSelected.isNotEmpty()) {
@@ -171,7 +158,7 @@ data object UnifiedUpdatesTab : Tab {
                     if (videoTab) videoSelected = emptyList() else comicViewModel.toggleAllSelection(false)
                 },
                 scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(),
-                refreshEnabled = !videoTab || (!videoState.busy && !videoUpdating),
+                refreshEnabled = true,
             )
             PrimaryTabRow(selectedTabIndex = state.currentPage) {
                 listOf(R.string.video_updates_title, R.string.comic_updates_title).forEachIndexed { index, title ->
@@ -228,11 +215,16 @@ private fun VideoUpdatesContent(
     LaunchedEffect(Unit) { graph.videoDownloads.observe() }
     androidx.activity.compose.BackHandler(active && selected.isNotEmpty()) { onSelected(emptyList()) }
     Scaffold(bottomBar = {
-        VideoEpisodeSelectionBar(updates.filter { it.episode.id in selected }, actions, Modifier.fillMaxWidth())
+        VideoEpisodeSelectionBar(
+            updates.filter { it.episode.id in selected },
+            actions,
+            Modifier.fillMaxWidth(),
+            onAction = { onSelected(emptyList()) },
+        )
     }) { padding ->
         PullRefresh(
             refreshing = refreshing,
-            enabled = !refreshing && selected.isEmpty(),
+            enabled = selected.isEmpty(),
             onRefresh = onRefresh,
             indicatorPadding = padding,
         ) {
@@ -287,14 +279,12 @@ private fun VideoUpdatesContent(
                                 if (selected.isNotEmpty()) {
                                     toggle()
                                 } else {
-                                    context.startActivity(
-                                        VideoPlayerActivity.intent(context, episode.id),
-                                    )
+                                    navigator.push(VideoDetailsScreen(update.title.id, episode.id))
                                 }
                             },
                             onLongClick = ::toggle,
                             onClickCover = {
-                                navigator.push(VideoDetailsScreen(update.title.id))
+                                navigator.push(VideoDetailsScreen(update.title.id, episode.id))
                             }.takeIf { selected.isEmpty() },
                             onDownloadChapter = { action: ChapterDownloadAction ->
                                 actions.download(listOf(update), action)
@@ -310,7 +300,7 @@ private fun VideoUpdatesContent(
                                         .then(
                                             if (selected.isEmpty()) {
                                                 Modifier.clickable {
-                                                    navigator.push(VideoDetailsScreen(update.title.id))
+                                                    navigator.push(VideoDetailsScreen(update.title.id, episode.id))
                                                 }
                                             } else {
                                                 Modifier

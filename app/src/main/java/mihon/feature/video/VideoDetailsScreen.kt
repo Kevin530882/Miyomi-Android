@@ -3,9 +3,11 @@ package mihon.feature.video
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,8 +21,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,7 +83,7 @@ import tachiyomi.presentation.core.util.shouldExpandFAB
 import kotlin.time.Instant
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-data class VideoDetailsScreen(val titleId: Long) : Screen() {
+data class VideoDetailsScreen(val titleId: Long, val episodeId: Long? = null) : Screen() {
     @Composable
     override fun Content() {
         val context = LocalContext.current
@@ -87,14 +91,16 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         val graph = context.appGraph
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val title by graph.videoStore.titleFlow(titleId).collectAsStateWithLifecycle(null)
-        val tracks by graph.videoStore.tracksFlow(titleId).collectAsStateWithLifecycle(emptyList())
-        val episodes by graph.videoStore.episodesFlow(titleId).collectAsStateWithLifecycle(emptyList())
+        val viewModel = dev.zacsweers.metrox.viewmodel.metroViewModel<VideoDetailsViewModel>()
+        val title = viewModel.data?.title
+        val entryId = title?.id ?: titleId
+        val tracks = viewModel.data?.tracks.orEmpty()
+        val episodes = viewModel.data?.episodes.orEmpty()
+        val seasons = viewModel.data?.seasons.orEmpty()
         val installed by graph.videoExtensions.installed.collectAsStateWithLifecycle()
         val downloads by graph.videoDownloads.states.collectAsStateWithLifecycle()
-        var seasons by remember { mutableStateOf(emptyList<VideoTitle>()) }
-        var busy by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf<String?>(null) }
+        val busy = viewModel.busy
+        val error = viewModel.error
         var membership by rememberSaveable { mutableStateOf(false) }
         var categories by rememberSaveable { mutableStateOf(false) }
         var tracking by rememberSaveable { mutableStateOf(false) }
@@ -103,47 +109,25 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
         var downloadMenu by remember { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf<String?>(null) }
         var selected by rememberSaveable { mutableStateOf(emptyList<Long>()) }
-        val preferences = remember { context.getSharedPreferences("video_episode_display", Context.MODE_PRIVATE) }
-        var settings by remember(titleId) {
-            mutableStateOf(
-                runCatching {
-                    graph.json.decodeFromString<VideoEpisodeSettings>(preferences.getString("title:$titleId", "{}")!!)
-                }.getOrDefault(VideoEpisodeSettings()),
-            )
+        var pendingFlags by remember(titleId) { mutableStateOf<Long?>(null) }
+        val settings = VideoEpisodeSettings(pendingFlags ?: title?.episodeFlags ?: 0L)
+        LaunchedEffect(title?.episodeFlags) {
+            if (pendingFlags == title?.episodeFlags) pendingFlags = null
         }
-        LaunchedEffect(settings) {
-            preferences.edit().putString("title:$titleId", graph.json.encodeToString(settings)).apply()
-        }
-        val listState = rememberLazyListState()
+        val listState = viewModel.listState
         val actions = rememberVideoEpisodeActions()
-        fun refresh() {
-            if (busy) return
-            busy = true
-            scope.launchUiAction(context) {
-                try {
-                    error = null
-                    graph.videoExtensions.loadInstalled()
-                    graph.videoStore.title(titleId)?.let { seasons = graph.videoLibrary.refresh(it) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    error = e.message
-                } finally {
-                    busy = false
-                }
-            }
-        }
+        fun refresh() = viewModel.refresh()
         LaunchedEffect(titleId) {
             graph.videoDownloads.observe()
             graph.videoExtensions.loadInstalled()
-            val current = graph.videoStore.title(titleId)
-            if (current?.initialized != true || episodes.isEmpty() || current.fetchType == FetchType.Seasons) refresh()
+            viewModel.initialize(titleId, episodeId)
         }
         val ordered = remember(episodes) { orderedVideoEpisodes(episodes) }
         val visible =
             remember(ordered, settings, query, downloads) {
                 settings.apply(ordered, downloads).filter { it.name.contains(query.orEmpty(), true) }
             }
+        val expandedVisible = visible.filter { episode -> seasons.isEmpty() || episode.titleId in viewModel.expanded }
         val chosen = title?.let { current ->
             episodes.filter { it.id in selected }.map { VideoUpdate(current, it) }
         }.orEmpty()
@@ -152,21 +136,102 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
             selected = if (id in selected) selected - id else selected + id
         }
         fun play(episode: VideoEpisode) {
+            viewModel.expandFor(episode)
             context.startActivity(VideoPlayerActivity.intent(context, episode.id))
         }
+        val episodeRow: @Composable (VideoTitle, VideoEpisode) -> Unit = { current, episode ->
+            val download = downloads[episode.id]
+            MangaChapterListItem(
+                title = if (settings.displayNumber) {
+                    stringResource(
+                        R.string.video_episode_number,
+                        episode.number.toString().removeSuffix(".0"),
+                    )
+                } else {
+                    episode.name
+                },
+                date = episode.uploaded.takeIf {
+                    it > 0
+                }?.let { relativeDateText(Instant.fromEpochMilliseconds(it)) },
+                readProgress = episode.takeIf {
+                    !it.watched && it.position > 0 && it.duration > 0
+                }?.let {
+                    stringResource(
+                        R.string.video_progress,
+                        (
+                            it.position *
+                                100 /
+                                it.duration
+                            ).toInt().coerceIn(0, 100),
+                    )
+                },
+                scanlator = episode.scanlator, read = episode.watched, bookmark = episode.bookmark,
+                selected = episode.id in selected, downloadIndicatorEnabled = selected.isEmpty(),
+                downloadStateProvider = {
+                    videoChapterDownloadState(download)
+                }, downloadProgressProvider = {
+                    download?.percent
+                        ?: 0
+                },
+                chapterSwipeStartAction = graph.libraryPreferences.swipeToStartAction.get(),
+                chapterSwipeEndAction = graph.libraryPreferences.swipeToEndAction.get(),
+                onLongClick = {
+                    toggle(episode.id)
+                    haptic.performHapticFeedback(
+                        androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
+                    )
+                }, onClick = { if (selected.isNotEmpty()) toggle(episode.id) else play(episode) },
+                onDownloadClick = { action: ChapterDownloadAction ->
+                    actions.download(listOf(VideoUpdate(current, episode)), action)
+                }.takeIf { selected.isEmpty() },
+                onChapterSwipe = { swipe ->
+                    if (selected.isEmpty()) {
+                        when (swipe) {
+                            LibraryPreferences.ChapterSwipeAction.ToggleRead -> actions.watched(
+                                listOf(VideoUpdate(current, episode)),
+                                !episode.watched,
+                            )
+                            LibraryPreferences.ChapterSwipeAction.ToggleBookmark -> {
+                                actions.bookmark(
+                                    listOf(VideoUpdate(current, episode)),
+                                    !episode.bookmark,
+                                )
+                            }
+                            LibraryPreferences.ChapterSwipeAction.Download -> actions.download(
+                                listOf(VideoUpdate(current, episode)),
+                                if (download ==
+                                    null
+                                ) {
+                                    ChapterDownloadAction.START
+                                } else {
+                                    ChapterDownloadAction.DELETE
+                                },
+                            )
+                            LibraryPreferences.ChapterSwipeAction.Disabled -> Unit
+                        }
+                    }
+                }, unreadLabel = stringResource(R.string.video_unwatched),
+            )
+        }
+        val scrolled by remember {
+            derivedStateOf {
+                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+            }
+        }
+        val barAlpha by animateFloatAsState(if (scrolled) 1f else 0f, label = "Video top bar background")
         Scaffold(
             topBar = {
                 if (selected.isNotEmpty()) {
                     LibrarySelectionToolbar(selected.size, { selected = emptyList() }, {
                         selected =
-                            visible.map { it.id }
-                    }, { selected = visible.filterNot { it.id in selected }.map { it.id } })
+                            expandedVisible.map { it.id }
+                    }, { selected = expandedVisible.filterNot { it.id in selected }.map { it.id } })
                 } else {
-                    SearchToolbar(
+                    AppBar(
                         titleContent = { AppBarTitle("") },
-                        searchEnabled = true,
-                        searchQuery = query,
-                        onChangeSearchQuery = { query = it },
+                        backgroundColor = MaterialTheme.colorScheme.surfaceColorAtElevation(
+                            3.dp,
+                        ).copy(alpha = barAlpha),
                         navigateUp = { navigator.pop() },
                         actions = {
                             Box {
@@ -175,15 +240,18 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                 }) { Icon(MaterialSymbols.Rounded.Download, stringResource(MR.strings.manga_download)) }
                                 VideoDownloadMenu(downloadMenu, { downloadMenu = false }) { count ->
                                     title?.let { current ->
-                                        actions.download(
-                                            videoEpisodesToDownload(
-                                                ordered.filter {
-                                                    downloads[it.id] ==
-                                                        null
-                                                },
-                                                count,
-                                            ).map { VideoUpdate(current, it) },
-                                        )
+                                        scope.launchUiAction(context) {
+                                            val stored = graph.videoLibrary.ensureEpisodes(current)
+                                            actions.download(
+                                                videoEpisodesToDownload(
+                                                    stored.filter {
+                                                        downloads[it.id] == null
+                                                    },
+                                                    count,
+                                                )
+                                                    .map { VideoUpdate(current, it) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -206,7 +274,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                             },
                                         ),
                                         AppBar.OverflowAction(stringResource(MR.strings.label_migration), onClick = {
-                                            navigator.push(VideoMigrationSourcesScreen(listOf(titleId)))
+                                            navigator.push(VideoMigrationSourcesScreen(listOf(entryId)))
                                         }),
                                         AppBar.OverflowAction(stringResource(MR.strings.action_share), onClick = {
                                             val source = installed.flatMap { it.sources }.firstOrNull {
@@ -224,7 +292,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                             )
                                         }),
                                         AppBar.OverflowAction(stringResource(MR.strings.action_edit_notes), onClick = {
-                                            navigator.push(VideoNotesScreen(titleId))
+                                            navigator.push(VideoNotesScreen(entryId))
                                         }),
                                     ),
                                 )
@@ -238,13 +306,14 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                     chosen,
                     actions,
                     Modifier.fillMaxWidth(),
+                    onAction = { selected = emptyList() },
                     previous = {
-                        val first = ordered.indexOfFirst { it.id in selected }
+                        val previous = previousVideoEpisodes(episodes, selected.single())
                         title?.let { current ->
-                            actions.watched(ordered.take(first.coerceAtLeast(0)).map { VideoUpdate(current, it) }, true)
+                            actions.watched(previous.map { VideoUpdate(current, it) }, true)
                         }
                         Unit
-                    }.takeIf { selected.size == 1 && ordered.indexOfFirst { it.id in selected } > 0 },
+                    }.takeIf { selected.size == 1 },
                 )
             },
             floatingActionButton = {
@@ -265,31 +334,35 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                         )
                     },
                     icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, null) },
-                    onClick = { next?.let(::play) },
+                    onClick = {
+                        if (!busy) {
+                            title?.let { current ->
+                                scope.launchUiAction(context) {
+                                    resumeVideoEpisode(graph.videoLibrary.ensureEpisodes(current))?.let(::play)
+                                }
+                            }
+                        }
+                    },
                     expanded = listState.shouldExpandFAB(),
                     modifier = Modifier.animateFloatingActionButton(
-                        visible = next != null && selected.isEmpty(),
+                        visible = (next != null || seasons.any { !it.contentInitialized }) && selected.isEmpty(),
                         alignment = Alignment.BottomEnd,
                     ),
                 )
             },
         ) { padding ->
             PullRefresh(
-                refreshing = busy,
+                refreshing = viewModel.refreshing,
                 enabled = selected.isEmpty() && !busy,
                 onRefresh = ::refresh,
-                indicatorPadding = padding,
+                indicatorPadding = PaddingValues(top = padding.calculateTopPadding()),
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    title?.let { current ->
-                        VideoArtwork(current, modifier = Modifier.matchParentSize().blur(4.dp).alpha(0.2f))
-                        Box(
-                            Modifier.matchParentSize().background(
-                                Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background)),
-                            ),
-                        )
-                    }
-                    LazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
+                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    ) {
                         title?.let { current ->
                             item(key = "header") {
                                 val source = installed.flatMap { it.sources }.firstOrNull { it.id == current.sourceId }
@@ -299,7 +372,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                 ) -> Unit = { navigator.push(VideoSourceScreen(current.sourceId, initialQuery = it)) }
                                 MangaInfoBox(
                                     isTabletUi = false,
-                                    appBarPadding = 0.dp,
+                                    appBarPadding = padding.calculateTopPadding(),
                                     manga = current.asManga(),
                                     source = StubSource(current.sourceId, source?.lang.orEmpty(), sourceName),
                                     isStubSource = source == null,
@@ -317,6 +390,12 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                         )
                                     },
                                 )
+                            }
+                            item(key = "actions-and-description") {
+                                val source = installed.flatMap { it.sources }.firstOrNull { it.id == current.sourceId }
+                                val search: (String) -> Unit = {
+                                    navigator.push(VideoSourceScreen(current.sourceId, initialQuery = it))
+                                }
                                 MangaActionRow(
                                     favorite = current.favorite, trackingCount = tracks.size, nextUpdate = null,
                                     isUserIntervalMode = false, onAddToLibraryClicked = { membership = true },
@@ -374,7 +453,7 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                     notes = current.notes,
                                     onTagSearch = search,
                                     onCopyTagToClipboard = { context.copyToClipboard(it, it) },
-                                    onEditNotes = { navigator.push(VideoNotesScreen(titleId)) },
+                                    onEditNotes = { navigator.push(VideoNotesScreen(entryId)) },
                                     expandedContent = {
                                         if (description.details.isNotEmpty()) {
                                             Text(
@@ -400,7 +479,6 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                         }
                                     },
                                 )
-                                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 VideoErrorToast(error)
                                 Text(
                                     if (current.fetchType ==
@@ -418,82 +496,59 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                             }
-                            items(orderedVideoSeasons(seasons), key = {
-                                "season:${it.id}"
-                            }) { season -> VideoTitleRow(season) { navigator.push(VideoDetailsScreen(season.id)) } }
-                            items(visible, key = { it.id }) { episode ->
-                                val download = downloads[episode.id]
-                                MangaChapterListItem(
-                                    title = if (settings.displayNumber) {
-                                        stringResource(
-                                            R.string.video_episode_number,
-                                            episode.number.toString().removeSuffix(".0"),
+                            if (current.fetchType == FetchType.Seasons) {
+                                if (seasons.isEmpty() && busy) {
+                                    items(3, key = { "season-skeleton:$it" }) { VideoSeasonSkeleton() }
+                                }
+                                val seasonDisplay = orderedVideoSeasons(seasons).let {
+                                    if (settings.descending) it.asReversed() else it
+                                }
+                                seasonDisplay.forEach { season ->
+                                    val seasonEpisodes = episodes.filter { it.titleId == season.id }
+                                    item(key = "season:${season.id}") {
+                                        VideoSeasonRow(
+                                            season,
+                                            seasonEpisodes,
+                                            season.id in viewModel.expanded,
+                                            onClick = { viewModel.toggle(season) },
+                                            modifier = Modifier.animateItem(),
                                         )
-                                    } else {
-                                        episode.name
-                                    },
-                                    date = episode.uploaded.takeIf {
-                                        it > 0
-                                    }?.let { relativeDateText(Instant.fromEpochMilliseconds(it)) },
-                                    readProgress = episode.takeIf {
-                                        !it.watched && it.position > 0 && it.duration > 0
-                                    }?.let {
-                                        stringResource(
-                                            R.string.video_progress,
-                                            (
-                                                it.position *
-                                                    100 /
-                                                    it.duration
-                                                ).toInt().coerceIn(0, 100),
-                                        )
-                                    },
-                                    scanlator = episode.scanlator, read = episode.watched, bookmark = episode.bookmark,
-                                    selected = episode.id in selected, downloadIndicatorEnabled = selected.isEmpty(),
-                                    downloadStateProvider = {
-                                        videoChapterDownloadState(download)
-                                    }, downloadProgressProvider = {
-                                        download?.percent
-                                            ?: 0
-                                    },
-                                    chapterSwipeStartAction = graph.libraryPreferences.swipeToStartAction.get(),
-                                    chapterSwipeEndAction = graph.libraryPreferences.swipeToEndAction.get(),
-                                    onLongClick = {
-                                        toggle(episode.id)
-                                        haptic.performHapticFeedback(
-                                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
-                                        )
-                                    }, onClick = { if (selected.isNotEmpty()) toggle(episode.id) else play(episode) },
-                                    onDownloadClick = { action: ChapterDownloadAction ->
-                                        actions.download(listOf(VideoUpdate(current, episode)), action)
-                                    }.takeIf { selected.isEmpty() },
-                                    onChapterSwipe = { swipe ->
-                                        if (selected.isEmpty()) {
-                                            when (swipe) {
-                                                LibraryPreferences.ChapterSwipeAction.ToggleRead -> actions.watched(
-                                                    listOf(VideoUpdate(current, episode)),
-                                                    !episode.watched,
-                                                )
-                                                LibraryPreferences.ChapterSwipeAction.ToggleBookmark -> {
-                                                    actions.bookmark(
-                                                        listOf(VideoUpdate(current, episode)),
-                                                        !episode.bookmark,
-                                                    )
-                                                }
-                                                LibraryPreferences.ChapterSwipeAction.Download -> actions.download(
-                                                    listOf(VideoUpdate(current, episode)),
-                                                    if (download ==
-                                                        null
-                                                    ) {
-                                                        ChapterDownloadAction.START
-                                                    } else {
-                                                        ChapterDownloadAction.DELETE
-                                                    },
-                                                )
-                                                LibraryPreferences.ChapterSwipeAction.Disabled -> Unit
+                                    }
+                                    if (season.id in viewModel.expanded) {
+                                        if (season.id in viewModel.loadingSeasons ||
+                                            (!season.contentInitialized && busy)
+                                        ) {
+                                            item(key = "season-loading:${season.id}") {
+                                                LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
                                             }
                                         }
-                                    }, unreadLabel = stringResource(R.string.video_unwatched),
-                                )
+                                        val seasonError = viewModel.seasonErrors[season.id]
+                                        if (seasonError != null ||
+                                            (
+                                                !season.contentInitialized && !busy &&
+                                                    season.id !in viewModel.loadingSeasons
+                                                )
+                                        ) {
+                                            item(key = "season-error:${season.id}") {
+                                                androidx.compose.foundation.layout.Column(Modifier.padding(16.dp)) {
+                                                    seasonError?.let {
+                                                        Text(it, color = MaterialTheme.colorScheme.error)
+                                                    }
+                                                    androidx.compose.material3.TextButton(onClick = {
+                                                        viewModel.loadSeason(season)
+                                                    }) {
+                                                        Text(stringResource(MR.strings.action_retry))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        items(visible.filter { it.titleId == season.id }, key = { it.id }) { episode ->
+                                            Box(Modifier.animateItem()) { episodeRow(current, episode) }
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(visible, key = { it.id }) { episode -> episodeRow(current, episode) }
                             }
                         }
                     }
@@ -521,8 +576,13 @@ data class VideoDetailsScreen(val titleId: Long) : Screen() {
             }
             if (cover) VideoCoverDialog(current, { cover = false }) { }
         }
-        if (filter) VideoEpisodeSettingsDialog(settings, { settings = it }, { filter = false })
-        if (tracking) VideoTrackingDialog(titleId) { tracking = false }
+        if (filter) {
+            VideoEpisodeSettingsDialog(settings, {
+                pendingFlags = it.flags
+                graph.videoStore.saveEpisodeFlags(entryId, it.flags)
+            }, { filter = false })
+        }
+        if (tracking) VideoTrackingDialog(entryId) { tracking = false }
         VideoEpisodeActionDialogs(actions)
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,7 +103,7 @@ data object BrowseTab : Tab {
                             )
                         }
                     }
-                    HorizontalPager(comicState, Modifier.weight(1f)) { page ->
+                    HorizontalPager(comicState, Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
                         comicTabs[page].content(padding, snackbar)
                     }
                 }

@@ -34,14 +34,15 @@ class VideoPlayback(
     ) = scope.launch {
         if (preferences.incognitoMode.get()) return@launch
         val sourceId = store.title(episode.titleId)?.sourceId
+        val seriesId = store.parentTitle(episode.titleId)?.id ?: episode.titleId
         val pkg = extensions.installed.value.firstOrNull { ext -> ext.sources.any { it.id == sourceId } }?.pkg
         if (pkg in sourcePreferences.incognitoExtensions.get()) return@launch
         lock.withLock {
             val watched = VideoProgress.isWatched(position, duration, ended)
             store.progress(episode.id, position, duration, watched, playedMillis)
-            if (position > 0) tracking.recordPlayback(episode.titleId)
-            if (watched) tracking.recordCompletion(episode.titleId)
+            if (position > 0) tracking.recordPlayback(seriesId)
+            if (watched) tracking.recordCompletion(seriesId)
         }
-        if (sync) tracking.sync(episode.titleId)
+        if (sync) tracking.sync(seriesId)
     }
 }

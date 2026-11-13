@@ -82,7 +82,13 @@ data object HistoryTab : Tab {
             navigateUp = { navigator.pop() },
             videoHistory = videos,
             onVideoCover = { navigator.push(mihon.feature.video.VideoDetailsScreen(it)) },
-            onVideoResume = { context.startActivity(mihon.feature.video.VideoPlayerActivity.intent(context, it)) },
+            onVideoResume = { episodeId ->
+                scope.launch {
+                    val episode = context.appGraph.videoStore.episode(episodeId)
+                    val parent = episode?.let { context.appGraph.videoStore.parentTitle(it.titleId) }
+                    if (parent != null) navigator.push(mihon.feature.video.VideoDetailsScreen(parent.id, episodeId))
+                }
+            },
             onVideoDelete = { id -> scope.launch { context.appGraph.videoStore.clearHistory(id) } },
         )
 

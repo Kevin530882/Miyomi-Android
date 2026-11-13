@@ -87,6 +87,10 @@ class ExtensionInstaller(
             try {
                 step.value = InstallStep.Downloading
                 val request = Request.Builder().url(extensionResourceUrl(extension.apkUrl)).build()
+                logcat(LogPriority.DEBUG) {
+                    "Extension download: expected=${extension.pkgName}, version=${extension.versionCode}, " +
+                        "url=${request.url.newBuilder().query(null).build()}, local=${localFile != null}"
+                }
                 if (localFile != null) {
                     require(localFile.length() in 1..100L * 1024 * 1024) { "Invalid extension file size" }
                     localFile.copyTo(tmpFile, overwrite = true)
@@ -130,7 +134,15 @@ class ExtensionInstaller(
                     step.value = InstallStep.Installed
                     return@launch
                 }
-                check(packageInfo.packageName == extension.pkgName) { "Downloaded APK has a different package name" }
+                logcat(LogPriority.DEBUG) {
+                    "Extension APK: expected=${extension.pkgName}, actual=${packageInfo.packageName}, " +
+                        "version=${PackageInfoCompat.getLongVersionCode(packageInfo)}"
+                }
+                verifyExtensionApkIdentity(
+                    extension.pkgName,
+                    packageInfo.packageName,
+                    ExtensionLoader.isPackageAnExtension(packageInfo),
+                )
                 validateCompiledReplacement(
                     File(context.filesDir, "exts"),
                     context.appGraph.json,

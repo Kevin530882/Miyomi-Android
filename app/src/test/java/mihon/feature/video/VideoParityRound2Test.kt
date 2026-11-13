@@ -94,10 +94,15 @@ class VideoParityRound2Test {
     }
 
     @Test
-    fun `default episode display preserves chronology while filters and download counts select correctly`() {
+    fun `default episode display is latest first while download counts use watching order`() {
         val episodes = (1L..30).map { episode(it, watched = it == 1L, bookmark = it == 3L) }
-        VideoEpisodeSettings().apply(episodes, emptyMap()) shouldBe episodes
-        VideoEpisodeSettings(bookmarked = 1).apply(episodes, emptyMap()).map { it.id } shouldBe listOf(3L)
+        VideoEpisodeSettings().apply(episodes, emptyMap()) shouldBe episodes.reversed()
+        VideoEpisodeSettings(
+            tachiyomi.domain.manga.model.Manga.CHAPTER_SHOW_BOOKMARKED,
+        ).apply(episodes, emptyMap()).map {
+            it.id
+        } shouldBe
+            listOf(3L)
         videoEpisodesToDownload(episodes, 1).map { it.id } shouldBe listOf(2L)
         videoEpisodesToDownload(episodes, 5).map { it.id } shouldBe (2L..6).toList()
         videoEpisodesToDownload(episodes, 10).size shouldBe 10
