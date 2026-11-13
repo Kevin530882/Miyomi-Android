@@ -37,8 +37,6 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import java.math.RoundingMode
-import java.text.NumberFormat
 import mihon.icons.materialsymbols.R as MaterialSymbolsR
 
 @Inject
@@ -47,11 +45,6 @@ class LibraryUpdateNotifier(
     private val securityPreferences: SecurityPreferences,
     private val sourceManager: SourceManager,
 ) {
-
-    private val percentFormatter = NumberFormat.getPercentInstance().apply {
-        roundingMode = RoundingMode.DOWN
-        maximumFractionDigits = 0
-    }
 
     /**
      * Pending intent of action that cancels the library update
@@ -65,7 +58,7 @@ class LibraryUpdateNotifier(
      */
     val progressNotificationBuilder by lazy {
         context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
-            setContentTitle(context.stringResource(MR.strings.app_name))
+            setContentTitle(context.getString(R.string.updating_comic_library))
             setSmallIcon(R.drawable.ic_miyomi_notification)
             setOngoing(true)
             setOnlyAlertOnce(true)
@@ -96,12 +89,7 @@ class LibraryUpdateNotifier(
         lastProgressNotificationTime = now
 
         progressNotificationBuilder
-            .setContentTitle(
-                context.stringResource(
-                    MR.strings.notification_updating_progress,
-                    percentFormatter.format(current.toFloat() / total),
-                ),
-            )
+            .setContentTitle(context.getString(R.string.updating_comic_library))
 
         if (!securityPreferences.hideNotificationContent.get()) {
             val updatingText = manga.joinToString("\n") { it.title.chop(40) }

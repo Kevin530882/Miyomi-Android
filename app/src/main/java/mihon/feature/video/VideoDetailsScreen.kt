@@ -52,6 +52,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.presentation.components.DetailsFloatingActions
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.library.components.LibrarySelectionToolbar
@@ -318,37 +319,39 @@ data class VideoDetailsScreen(val titleId: Long, val episodeId: Long? = null) : 
             },
             floatingActionButton = {
                 val next = resumeVideoEpisode(episodes)?.takeUnless { it.watched }
-                SmallExtendedFloatingActionButton(
-                    text = {
-                        Text(
-                            stringResource(
-                                if (episodes.any {
-                                        it.watched || it.position > 0
+                DetailsFloatingActions(listState) {
+                    SmallExtendedFloatingActionButton(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (episodes.any {
+                                            it.watched || it.position > 0
+                                        }
+                                    ) {
+                                        MR.strings.action_resume
+                                    } else {
+                                        MR.strings.action_start
+                                    },
+                                ),
+                            )
+                        },
+                        icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, null) },
+                        onClick = {
+                            if (!busy) {
+                                title?.let { current ->
+                                    scope.launchUiAction(context) {
+                                        resumeVideoEpisode(graph.videoLibrary.ensureEpisodes(current))?.let(::play)
                                     }
-                                ) {
-                                    MR.strings.action_resume
-                                } else {
-                                    MR.strings.action_start
-                                },
-                            ),
-                        )
-                    },
-                    icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, null) },
-                    onClick = {
-                        if (!busy) {
-                            title?.let { current ->
-                                scope.launchUiAction(context) {
-                                    resumeVideoEpisode(graph.videoLibrary.ensureEpisodes(current))?.let(::play)
                                 }
                             }
-                        }
-                    },
-                    expanded = listState.shouldExpandFAB(),
-                    modifier = Modifier.animateFloatingActionButton(
-                        visible = (next != null || seasons.any { !it.contentInitialized }) && selected.isEmpty(),
-                        alignment = Alignment.BottomEnd,
-                    ),
-                )
+                        },
+                        expanded = listState.shouldExpandFAB(),
+                        modifier = Modifier.animateFloatingActionButton(
+                            visible = (next != null || seasons.any { !it.contentInitialized }) && selected.isEmpty(),
+                            alignment = Alignment.BottomEnd,
+                        ),
+                    )
+                }
             },
         ) { padding ->
             PullRefresh(
@@ -512,6 +515,16 @@ data class VideoDetailsScreen(val titleId: Long, val episodeId: Long? = null) : 
                                             season.id in viewModel.expanded,
                                             onClick = { viewModel.toggle(season) },
                                             modifier = Modifier.animateItem(),
+                                            displayName = if (videoSeasonNeedsNumber(current, season, seasons)) {
+                                                stringResource(
+                                                    R.string.video_season_number,
+                                                    orderedVideoSeasons(seasons).indexOfFirst {
+                                                        it.id == season.id
+                                                    } + 1,
+                                                )
+                                            } else {
+                                                season.title
+                                            },
                                         )
                                     }
                                     if (season.id in viewModel.expanded) {

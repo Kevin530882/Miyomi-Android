@@ -21,6 +21,9 @@ import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import mihon.data.extension.service.ExtensionStoreService
+import mihon.data.extension.service.RepositoryException
+import mihon.data.extension.service.RepositoryProblem
+import mihon.data.extension.service.repositoryBase
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.util.system.logcat
@@ -56,7 +59,13 @@ class ExtensionStoreRepositoryImpl(
         )
 
     override suspend fun insert(indexUrl: String): Result<Unit> {
-        return service.fetch(indexUrl).mapCatching { upsert(it) }
+        return service.fetch(indexUrl).mapCatching { store ->
+            if (service.getExtensions(store).getOrThrow().isEmpty()) throw RepositoryException(RepositoryProblem.EMPTY)
+            if (getAll().any { repositoryBase(it.indexUrl) == repositoryBase(store.indexUrl) }) {
+                throw RepositoryException(RepositoryProblem.DUPLICATE)
+            }
+            upsert(store)
+        }
     }
 
     override suspend fun insertFromPreference(indexUrl: String, name: String) {

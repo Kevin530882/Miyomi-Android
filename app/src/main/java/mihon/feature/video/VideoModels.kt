@@ -244,6 +244,15 @@ internal fun videoSeasonsInWatchingOrder(seasons: List<VideoTitle>): List<VideoT
     return ordered.mapIndexed { index, season -> season.copy(seasonOrder = index.toLong() + 1) }
 }
 
+/** Source and stored identity establish ownership; shared names and artwork are never identities. */
+internal fun videoSeasonBelongsTo(parent: VideoTitle, season: VideoTitle): Boolean =
+    parent.sourceId == season.sourceId && parent.url != season.url &&
+        (season.parentId == null || season.parentId == parent.id || season.parentUrl == parent.url)
+
+internal fun videoSeasonNeedsNumber(parent: VideoTitle, season: VideoTitle, seasons: List<VideoTitle>): Boolean =
+    season.title.isBlank() || season.title.equals(parent.title, true) ||
+        seasons.count { it.title.equals(season.title, true) } > 1
+
 internal fun orderedVideoEpisodes(episodes: List<VideoEpisode>) = episodes.sortedWith(
     compareBy<VideoEpisode> { it.seasonOrder }
         .thenBy { seasonPattern.numberIn(it.name) ?: 0.0 }

@@ -11,6 +11,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
 import eu.kanade.tachiyomi.extension.model.Extension
@@ -18,26 +19,38 @@ import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
+import mihon.core.metro.AppCoroutineScope
 import mihon.data.dalvik.DelegateLastClassLoaderCompat
+import mihon.data.extension.service.RepositoryException
+import mihon.data.extension.service.RepositoryProblem
 import mihon.data.extension.service.VideoExtensionStoreService
 import mihon.data.extension.service.extensionResourceUrl
+import mihon.data.extension.service.repositoryBase
 import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import mihon.feature.extensions.CompiledExtensionPackage
+import mihon.feature.extensions.ExtensionDiagnostics
 import mihon.feature.extensions.compiledPackageMetadata
+import mihon.feature.extensions.isCompiledExtensionImport
+import mihon.feature.extensions.repositoryError
 import mihon.feature.extensions.unwrapExtensionApk
 import mihon.feature.extensions.validateCompiledReplacement
+import mihon.feature.extensions.verifyRepositoryFile
 import mihon.feature.extensions.writeCompiledExtension
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
@@ -99,6 +112,7 @@ class VideoExtensionManager(
     private val network: NetworkHelper,
     private val json: Json,
     private val sourcePreferences: SourcePreferences,
+    @AppCoroutineScope private val scope: CoroutineScope,
 ) {
     private val prefs = context.getSharedPreferences("video_extension_repositories", Context.MODE_PRIVATE)
     private val lock = Mutex()
@@ -120,6 +134,11 @@ class VideoExtensionManager(
     val catalogState = _catalogState.asStateFlow()
     private val _installed = MutableStateFlow<List<InstalledVideoExtension>>(emptyList())
     val installed = _installed.asStateFlow()
+    val updates = combine(installed, available) { installed, available ->
+        installed.filter { it.error == null }.mapNotNull { extension ->
+            listing(extension, available)?.takeIf { it.versionCode > extension.versionCode }
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
     private val _errors = MutableStateFlow<List<String>>(emptyList())
     val errors = _errors.asStateFlow()
     private val _pinnedSources = MutableStateFlow(
@@ -156,7 +175,11 @@ class VideoExtensionManager(
 
     suspend fun inspectRepository(url: String): VideoRepository {
         val store = service.fetch(url.trim()).getOrThrow()
+        if (service.getExtensions(store).getOrThrow().isEmpty()) throw RepositoryException(RepositoryProblem.EMPTY)
         require(store.signingKey.matches(Regex("[a-fA-F0-9]{64}"))) { "Repository has no valid SHA-256 signing key" }
+        if (repositories.value.any { repositoryBase(it.indexUrl) == repositoryBase(store.indexUrl) }) {
+            throw RepositoryException(RepositoryProblem.DUPLICATE)
+        }
         return VideoRepository.from(store)
     }
 
@@ -204,7 +227,7 @@ class VideoExtensionManager(
                         }
                     },
                     onFailure = {
-                        failures += "${repo.name}: ${it.message}"
+                        failures += "${repo.name}: ${context.repositoryError(it)}"
                         repo
                     },
                 )
@@ -212,9 +235,9 @@ class VideoExtensionManager(
             if (refreshed != repositories.value) saveRepositories(refreshed)
             val listings = refreshed.flatMap { repo ->
                 service.getExtensions(repo.toStore()).fold(
-                    onSuccess = { extensions -> extensions.filter { it.libVersion in SUPPORTED_LIBS } },
+                    onSuccess = { extensions -> extensions },
                     onFailure = {
-                        failures += "${repo.name}: ${it.message}"
+                        failures += "${repo.name}: ${context.repositoryError(it)}"
                         emptyList()
                     },
                 )
@@ -245,6 +268,10 @@ class VideoExtensionManager(
         _installed.value = withContext(Dispatchers.IO) { loadExtensions() }
     }
 
+    suspend fun reloadExtension(pkg: String) = lock.withLock {
+        _installed.value = withContext(Dispatchers.IO) { loadExtensions(forcePackage = pkg) }
+    }
+
     suspend fun reloadSource(sourceId: Long) = lock.withLock {
         val pkg = installed.value.firstOrNull { extension -> extension.sources.any { it.id == sourceId } }?.pkg
         _installed.value = withContext(Dispatchers.IO) { loadExtensions(forcePackage = pkg) }
@@ -257,8 +284,19 @@ class VideoExtensionManager(
                     it.signingKey == extension.store.signingKey.lowercase()
                 },
             ) { "Repository is no longer trusted" }
+            require(extension.isCompatible) {
+                context.getString(
+                    R.string.extension_incompatible_library,
+                    extension.libVersion.toString(),
+                    "14, 16, 17",
+                )
+            }
             val staged = File(directory, "download.part")
             try {
+                ExtensionDiagnostics.debug {
+                    "Start: name=${extension.name} pkg=${extension.pkgName} version=${extension.versionCode} " +
+                        "url=${ExtensionDiagnostics.url(extension.apkUrl)} path=private"
+                }
                 // A failed/oversized transfer never replaces the working extension.
                 staged.delete()
                 if (localFile != null) {
@@ -266,6 +304,7 @@ class VideoExtensionManager(
                     localFile.copyTo(staged, overwrite = true)
                 } else {
                     network.client.newCall(GET(extensionResourceUrl(extension.apkUrl))).awaitSuccess().use { response ->
+                        ExtensionDiagnostics.debug { "Content type: ${response.header("Content-Type")}" }
                         require(response.body.contentLength() <= MAX_APK_SIZE) { "Extension APK is too large" }
                         response.body.byteStream().use { input ->
                             staged.outputStream().use { output ->
@@ -284,13 +323,19 @@ class VideoExtensionManager(
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                unwrapExtensionApk(staged, extension.apkUrl)
-                if (archive(staged) == null) {
+                ExtensionDiagnostics.downloaded(staged, directory)
+                verifyRepositoryFile(staged, extension, context)
+                val compiledImport = isCompiledExtensionImport(localFile)
+                if (compiledImport) unwrapExtensionApk(staged, localFile!!.name)
+                val info = archive(staged)
+                ExtensionDiagnostics.debug { "Verify: expected=${extension.pkgName} actual=${info?.packageName}" }
+                if (info == null && compiledImport) {
                     installCompiled(staged, extension)
-                    _installed.value = loadExtensions()
+                    prefs.edit().putString("origin:${extension.pkgName}", extension.store.indexUrl).apply()
+                    _installed.value = loadExtensions(forcePackage = extension.pkgName)
                     return@withContext
                 }
-                val pkg = archive(staged) ?: error("Invalid extension APK")
+                val pkg = info ?: error("Downloaded file is not a valid extension APK")
                 require(isVideo(pkg) && pkg.packageName == extension.pkgName) {
                     "APK is not the requested video extension"
                 }
@@ -324,10 +369,11 @@ class VideoExtensionManager(
                 check(staged.setReadOnly()) { "Cannot make extension read-only" }
                 val target = File(directory, "${pkg.packageName}.ext")
                 check(staged.renameTo(target)) { "Cannot replace extension APK" }
+                prefs.edit().putString("origin:${pkg.packageName}", extension.store.indexUrl).apply()
             } finally {
                 staged.delete()
             }
-            _installed.value = loadExtensions()
+            _installed.value = loadExtensions(forcePackage = extension.pkgName)
         }
     }
 
@@ -352,6 +398,7 @@ class VideoExtensionManager(
                 check(File(directory, "$pkg.ext").delete()) { "Cannot remove extension" }
             }
             _installed.value = loadExtensions()
+            prefs.edit().remove("origin:$pkg").apply()
         }
     }
 
@@ -411,15 +458,25 @@ class VideoExtensionManager(
             val (pkg, isPrivate) = versions.maxBy { PackageInfoCompat.getLongVersionCode(it.first) }
             var name = pkg.packageName
             try {
-                require(isVideo(pkg)) { "Not a video extension" }
-                require(
+                requireVideoLoad(isVideo(pkg)) { context.getString(R.string.extension_load_feature) }
+                requireVideoLoad(
                     repositories.value.any {
                         it.signingKey in signatures(pkg)
                     },
-                ) { "Add and trust the extension's video repository first" }
-                require(libVersion(pkg) in SUPPORTED_LIBS) { "Unsupported API ${libVersion(pkg)}" }
+                ) { context.getString(R.string.extension_load_trust) }
+                requireVideoLoad(libVersion(pkg) in SUPPORTED_LIBS) {
+                    context.getString(
+                        R.string.extension_incompatible_library,
+                        libVersion(pkg)?.toString() ?: "?",
+                        "14, 16, 17",
+                    )
+                }
                 val app = requireNotNull(pkg.applicationInfo)
-                val metadata = requireNotNull(app.metaData)
+                val metadata =
+                    app.metaData ?: throw VideoExtensionLoadFailure(context.getString(R.string.extension_load_metadata))
+                requireVideoLoad(app.minSdkVersion <= Build.VERSION.SDK_INT) {
+                    context.getString(R.string.extension_load_sdk, app.minSdkVersion)
+                }
                 val warning = when {
                     metadata.getInt("aniyomix.contentWarning") == 2 ||
                         metadata.getInt(
@@ -431,8 +488,8 @@ class VideoExtensionManager(
                     else -> ContentWarning.SAFE
                 }
                 if (sourcePreferences.applyContentWarningsToInstalled.get()) {
-                    require(warning in sourcePreferences.enabledContentWarnings.get()) {
-                        "Filtered by content settings"
+                    requireVideoLoad(warning in sourcePreferences.enabledContentWarnings.get()) {
+                        context.getString(R.string.extension_load_filtered)
                     }
                 }
                 name =
@@ -450,7 +507,8 @@ class VideoExtensionManager(
                     return@map existing.extension
                 }
                 val loader = DelegateLastClassLoaderCompat(app.sourceDir, null, context.classLoader)
-                val classes = requireNotNull(metadata.getString("tachiyomi.animeextension.class"))
+                val classes = metadata.getString("tachiyomi.animeextension.class")
+                    ?: throw VideoExtensionLoadFailure(context.getString(R.string.extension_load_metadata))
                 val sources = classes.split(';').flatMap { raw ->
                     val type = raw.trim().let { if (it.startsWith('.')) pkg.packageName + it else it }
                     when (val obj = Class.forName(type, false, loader).getDeclaredConstructor().newInstance()) {
@@ -481,14 +539,28 @@ class VideoExtensionManager(
                 throw e
             } catch (e: Throwable) {
                 loadedApks.remove(pkg.packageName)
-                logcat(LogPriority.ERROR, e) { "Video extension load failed: ${pkg.packageName}" }
+                ExtensionDiagnostics.debug {
+                    "Load failed: pkg=${pkg.packageName} cause=${generateSequence(e) {
+                        it.cause
+                    }.last().javaClass.simpleName}"
+                }
                 InstalledVideoExtension(
                     pkg.packageName,
                     name,
                     PackageInfoCompat.getLongVersionCode(pkg),
                     emptyList(),
-                    "Extension could not be loaded. Update its package or check the repository.",
+                    if (e is VideoExtensionLoadFailure) {
+                        e.message
+                    } else {
+                        context.getString(
+                            R.string.extension_load_classes,
+                            generateSequence(e) { it.cause }.last().javaClass.simpleName,
+                        )
+                    },
                     isPrivate,
+                    libVersion = libVersion(pkg) ?: 0.0,
+                    versionName = pkg.versionName.orEmpty(),
+                    signatures = signatures(pkg),
                 )
             }
         }
@@ -567,22 +639,44 @@ class VideoExtensionManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                logcat(LogPriority.ERROR, e) { "Compiled video extension load failed" }
+                ExtensionDiagnostics.debug { "Compiled load failed: cause=${e.javaClass.simpleName}" }
                 metadata?.let {
                     InstalledVideoExtension(
                         it.pkg,
                         it.name,
                         it.versionCode,
                         emptyList(),
-                        "Extension could not be loaded. Check its repository and update the package.",
+                        context.getString(
+                            R.string.extension_load_classes,
+                            generateSequence(e) {
+                                it.cause
+                            }.last().javaClass.simpleName,
+                        ),
                         true,
                         it.libVersion,
+                        versionName = it.versionName,
+                        signatures = listOf(it.signingKey),
                     )
                 }
             }
         }
 
     private fun isVideo(pkg: PackageInfo) = pkg.reqFeatures.orEmpty().any { it.name == "tachiyomi.animeextension" }
+
+    fun listing(
+        extension: InstalledVideoExtension,
+        listings: List<Extension.Available> = available.value,
+    ): Extension.Available? =
+        listings.filter {
+            it.pkgName == extension.pkg && it.isCompatible && it.store.signingKey in extension.signatures
+        }
+            .maxWithOrNull(
+                compareBy<Extension.Available> {
+                    it.store.indexUrl ==
+                        prefs.getString("origin:${extension.pkg}", null)
+                }
+                    .thenBy { it.versionCode },
+            )
     private fun signatures(pkg: PackageInfo) = ExtensionLoader.getSignatures(pkg).orEmpty().map { it.lowercase() }
 
     @Suppress("DEPRECATION")
@@ -599,4 +693,10 @@ class VideoExtensionManager(
             PackageManager.GET_SIGNATURES or
             (if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0)
     }
+}
+
+private class VideoExtensionLoadFailure(message: String) : IllegalArgumentException(message)
+
+private inline fun requireVideoLoad(condition: Boolean, message: () -> String) {
+    if (!condition) throw VideoExtensionLoadFailure(message())
 }

@@ -1,5 +1,6 @@
 package eu.kanade.presentation.more.settings.screen.browse
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,11 +20,14 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import mihon.data.extension.service.RepositoryContentMismatch
 import mihon.domain.extension.interactor.AddExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
 import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
+import mihon.feature.extensions.repositoryError
+import mihon.feature.video.VideoExtensionManager
 import kotlin.time.Duration.Companion.seconds
 
 @Inject
@@ -35,6 +39,8 @@ class ExtensionStoresViewModel(
     private val removeExtensionStore: RemoveExtensionStore,
     private val updateExtensionStores: UpdateExtensionStores,
     private val extensionManager: ExtensionManager,
+    private val context: Context,
+    private val videoExtensions: VideoExtensionManager,
 ) : ViewModel() {
 
     private val dialog = MutableStateFlow<ExtensionStoreDialog?>(null)
@@ -68,15 +74,19 @@ class ExtensionStoresViewModel(
                     dismissDialog()
                 }
                 .onFailure { throwable ->
+                    if (throwable is RepositoryContentMismatch) {
+                        dialog.value = ExtensionStoreDialog.WrongContent(throwable.url)
+                        return@onFailure
+                    }
                     dialog.update {
                         when (it) {
                             is ExtensionStoreDialog.Create -> it.copy(
                                 processing = false,
-                                errorMessage = throwable.message ?: "unknown error",
+                                errorMessage = context.repositoryError(throwable),
                             )
                             is ExtensionStoreDialog.Confirm -> it.copy(
                                 processing = false,
-                                errorMessage = throwable.message ?: "unknown error",
+                                errorMessage = context.repositoryError(throwable),
                             )
                             else -> it
                         }
@@ -91,6 +101,20 @@ class ExtensionStoresViewModel(
     fun refreshRepos() {
         viewModelScope.launch(Dispatchers.IO) {
             updateExtensionStores()
+        }
+    }
+
+    fun addVideoRepo(url: String) {
+        viewModelScope.launch {
+            try {
+                videoExtensions.addRepository(videoExtensions.inspectRepository(url))
+                videoExtensions.refresh()
+                dismissDialog()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                dialog.value = ExtensionStoreDialog.Create(errorMessage = context.repositoryError(e))
+            }
         }
     }
 
@@ -121,6 +145,7 @@ class ExtensionStoresViewModel(
 }
 
 sealed class ExtensionStoreDialog {
+    data class WrongContent(val url: String) : ExtensionStoreDialog()
     data class Create(val processing: Boolean = false, val errorMessage: String? = null) : ExtensionStoreDialog()
     data class Delete(val store: ExtensionStore) : ExtensionStoreDialog()
     data class Confirm(

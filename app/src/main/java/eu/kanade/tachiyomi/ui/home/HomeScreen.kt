@@ -74,6 +74,8 @@ object HomeScreen : Screen() {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
+        val context = LocalContext.current
+        LaunchedEffect(Unit) { context.appGraph.videoExtensions.ensureAvailableLoaded() }
         TabNavigator(
             tab = VideosTab,
             key = TabNavigatorKey,
@@ -215,14 +217,18 @@ object HomeScreen : Screen() {
                     combine(
                         graph.libraryPreferences.newShowUpdatesCount.changes(),
                         graph.libraryPreferences.newUpdatesCount.changes(),
-                    ) { show, count ->
-                        if (show) count else 0
+                        graph.updatesIndicators.counts,
+                    ) { show, legacyCount, counts ->
+                        if (show) maxOf(legacyCount, counts.second) + counts.first else 0
                     }
                         .collectLatest { value = it }
                 }
 
                 is BrowseTab -> {
-                    graph.sourcePreferences.extensionUpdatesCount.changes()
+                    combine(graph.extensionManager.updatesCount, graph.videoExtensions.updates) { comic, video ->
+                        comic +
+                            video.size
+                    }
                         .collectLatest { value = it }
                 }
 

@@ -34,14 +34,17 @@ sealed interface Extension {
          */
         fun findListing(available: Collection<Available>): Available? {
             return available
-                .filter { it.pkgName == pkgName && it.store.signingKey in signatures }
-                .maxWithOrNull(compareBy<Available> { it.versionCode }.thenBy { it.libVersion })
+                .filter { it.pkgName == pkgName && it.store.signingKey in signatures && it.isCompatible }
+                .maxWithOrNull(
+                    compareBy<Available> { it.store.indexUrl == store?.indexUrl }
+                        .thenBy { it.versionCode }.thenBy { it.libVersion },
+                )
         }
 
         fun findUpdate(available: Collection<Available>): Available? {
-            val installedLibVersion = libVersion
+            if (this !is Loaded || isObsolete) return null
             return findListing(available)?.takeIf {
-                it.versionCode > versionCode || (installedLibVersion != null && it.libVersion > installedLibVersion)
+                it.versionCode > versionCode
             }
         }
     }
@@ -65,7 +68,14 @@ sealed interface Extension {
         val sha256: String? = null,
         val signingCertificate: String? = null,
         val packageSignature: String? = null,
+        val size: Long? = null,
     ) : Extension {
+
+        val isCompatible: Boolean get() = if (pkgName.startsWith("eu.kanade.tachiyomi.animeextension.")) {
+            libVersion in setOf(14.0, 16.0, 17.0)
+        } else {
+            libVersion in setOf(1.4, 1.6)
+        }
 
         data class Source(
             val id: Long,

@@ -15,27 +15,29 @@ data class NetworkLegacyExtension(
     val lang: String,
     val code: Long,
     val version: String,
-    val nsfw: Int,
-    val sources: List<Source>?,
+    val nsfw: Int = 0,
+    val sources: List<Source>? = null,
     val entryClasses: List<String> = emptyList(),
     val sha256: String? = null,
     val signingCertificate: String? = null,
     val packageSignature: String? = null,
+    val icon: String? = null,
+    val size: Long? = null,
 ) {
     @Serializable
     data class Source(
         val id: Long,
         val lang: String,
         val name: String,
-        val baseUrl: String,
+        val baseUrl: String = "",
     )
 
     fun toAvailableExtension(store: ExtensionStore, storeBaseUrl: String): Extension.Available {
         return Extension.Available(
-            name = name.substringAfter("Tachiyomi: "),
+            name = name.removePrefix("Tachiyomi: ").removePrefix("Aniyomi: "),
             pkgName = pkg,
             apkUrl = "$storeBaseUrl/apk/$apk",
-            iconUrl = "$storeBaseUrl/icon/$pkg.png",
+            iconUrl = icon ?: "$storeBaseUrl/icon/$pkg.png",
             libVersion = version.substringBeforeLast('.').toDouble(),
             versionCode = code,
             versionName = version,
@@ -65,6 +67,7 @@ data class NetworkLegacyExtension(
             sha256 = sha256,
             signingCertificate = signingCertificate,
             packageSignature = packageSignature,
+            size = size,
         )
     }
 }

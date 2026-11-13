@@ -22,6 +22,43 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 
 class VideoLibraryTest {
+    @Test
+    fun `linked same-name seasons never fetch siblings when source returns series metadata`() = runTest {
+        val child = title.copy(
+            id = 100,
+            url = "/series/s1",
+            parentId = title.id,
+            parentUrl = title.url,
+            fetchType = FetchType.Seasons,
+        )
+        val metadata = child.toSource().apply { fetch_type = FetchType.Seasons }
+        val episode = SEpisode.create().apply {
+            url = "/episode/1"
+            name = "Episode 1"
+        }
+        coEvery { store.save(any()) } answers { firstArg() }
+        coEvery { source.getAnimeEpisodeUpdate(any(), any(), true, true) } returns
+            SAnimeEpisodeUpdate(metadata, listOf(episode))
+        VideoLibrary(store, manager).refresh(child)
+        coVerify(exactly = 0) { source.getAnimeSeasonUpdate(any(), any(), any(), any()) }
+        coVerify {
+            store.save(match { it.id == child.id && it.parentId == title.id && it.fetchType == FetchType.Episodes })
+        }
+        coVerify { store.syncEpisodes(child.id, match { it.single().url == episode.url }, false) }
+    }
+
+    @Test
+    fun `ownership uses source and parent identity while names and covers may match`() {
+        val parent = title.copy(fetchType = FetchType.Seasons)
+        val child = title.copy(id = 100, url = "/series/s1", parentId = parent.id, parentUrl = parent.url)
+        videoSeasonBelongsTo(parent, child) shouldBe true
+        videoSeasonBelongsTo(parent, child.copy(parentId = 99, parentUrl = "/other")) shouldBe false
+        videoSeasonBelongsTo(parent, child.copy(sourceId = 99)) shouldBe false
+        videoSeasonBelongsTo(parent, child.copy(parentId = null, parentUrl = null)) shouldBe true
+        videoSeasonNeedsNumber(parent, child, listOf(child)) shouldBe true
+        videoSeasonNeedsNumber(parent, child.copy(title = "Part 3"), listOf(child.copy(title = "Part 3"))) shouldBe
+            false
+    }
     private val store = mockk<VideoStore>()
     private val source = mockk<AnimeSource>()
     private val manager = mockk<VideoExtensionManager> { every { source(7) } returns this@VideoLibraryTest.source }

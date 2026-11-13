@@ -57,7 +57,7 @@ class ExtensionsViewModel(
         field = MutableStateFlow(null)
 
     // Public so the tab badge can observe it without subscribing to the whole state.
-    val updatesCount = preferences.extensionUpdatesCount.changes()
+    val updatesCount = extensionManager.updatesCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), 0)
 
     private val isRefreshing = MutableStateFlow(false)
@@ -111,7 +111,7 @@ class ExtensionsViewModel(
         items,
         searchQuery,
         isRefreshing,
-        preferences.extensionUpdatesCount.changes(),
+        extensionManager.updatesCount,
         basePreferences.extensionInstaller.changes(),
     ) { items, searchQuery, isRefreshing, updates, installer ->
         State(

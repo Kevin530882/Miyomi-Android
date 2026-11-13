@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.data.extension.service.ExtensionStoreService
+import mihon.data.extension.service.RepositoryIndexService
 import mihon.data.extension.service.VideoExtensionStoreService
 import mihon.data.extension.service.extensionResourceUrl
 import okhttp3.OkHttpClient
@@ -31,7 +32,11 @@ class ExtensionRepositoryUrlTest {
                 request.url.host != "raw.githubusercontent.com" -> null
                 request.url.encodedPath.endsWith("repo.json") ->
                     """{"meta":{"name":"Test","website":"https://example.org","signingKeyFingerprint":"$key"}}"""
-                request.url.encodedPath.endsWith("index.min.json") -> "[]"
+                request.url.encodedPath.endsWith("index.min.json") ->
+                    """[
+                    {"name":"Comic","pkg":"eu.kanade.tachiyomi.extension.en.test","apk":"comic.apk","lang":"en","code":1,"version":"1.6.1"},
+                    {"name":"Video","pkg":"eu.kanade.tachiyomi.animeextension.en.test","apk":"video.apk","lang":"en","code":1,"version":"14.1"}
+                ]"""
                 else -> null
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -60,17 +65,18 @@ class ExtensionRepositoryUrlTest {
     @Test
     fun `comic and video legacy repository discovery bypass a failing github redirect`() = runTest {
         val url = "https://github.com/example/extensions/raw/repo/index.min.json"
-        val comic = ExtensionStoreService(network, json, ProtoBuf)
-        val video = VideoExtensionStoreService(network, json, ProtoBuf)
+        val indexes = RepositoryIndexService(network, json, mockk())
+        val comic = ExtensionStoreService(network, json, ProtoBuf, indexes)
+        val video = VideoExtensionStoreService(network, json, ProtoBuf, indexes)
         val comicStore = comic.fetch(url).getOrThrow()
         val videoStore = video.fetch(url).getOrThrow()
-        comicStore.indexUrl shouldBe "https://raw.githubusercontent.com/example/extensions/repo/repo.json"
+        comicStore.indexUrl shouldBe "https://raw.githubusercontent.com/example/extensions/repo/index.min.json"
         videoStore.indexUrl shouldBe comicStore.indexUrl
         comicStore.signingKey shouldBe key
         videoStore.signingKey shouldBe key
         // Existing saved URLs also use the direct host even before metadata is persisted again.
         val saved = comicStore.copy(indexUrl = "https://github.com/example/extensions/raw/repo/repo.json")
-        comic.getExtensions(saved).getOrThrow() shouldBe emptyList()
-        video.getExtensions(saved).getOrThrow() shouldBe emptyList()
+        comic.getExtensions(saved).getOrThrow().single().pkgName shouldBe "eu.kanade.tachiyomi.extension.en.test"
+        video.getExtensions(saved).getOrThrow().single().pkgName shouldBe "eu.kanade.tachiyomi.animeextension.en.test"
     }
 }

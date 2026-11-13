@@ -118,6 +118,7 @@ interface AppGraph : ViewModelGraph {
     val xml: XML
     val videoExtensions: mihon.feature.video.VideoExtensionManager
     val videoStore: mihon.feature.video.VideoStore
+    val updatesIndicators: mihon.feature.video.UpdatesIndicators
     val videoLibrary: mihon.feature.video.VideoLibrary
     val videoTracking: mihon.feature.video.VideoTrackingClient
     val videoStreams: mihon.feature.video.VideoStreams

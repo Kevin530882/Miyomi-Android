@@ -1,5 +1,7 @@
 # Miyomi project handoff
 
+**2026-11-13 Round 4:** See [Round 4 implementation and evidence](MIYOMI_ROUND_4.md) for extension/repository fixes, update indicators, seasons, details controls, notifications, and verification. Version **0.21.3-miyomi.13 / 52** changes the base application ID to **`app.miyomi`** (dev package **`app.miyomi.dev`**) at the user's request after backing up. This installs separately from `app.mihon.dev`; restore and verify the backup before removing the old application. The older package/build snapshots below are historical.
+
 **2026-11-09 update:** See [UI parity, unified management and compiled extensions](docs/MIYOMI_UI_PARITY.md) for the code-46 implementation, upgrade/backup behavior, package format and current verification. The older snapshots below are historical.
 
 **2026-11-08 update:** See [library parity, player gestures, PiP and repository fixes](docs/MIYOMI_PARITY_AND_PIP.md) for the code-45 changes and verification. The launcher-alias behavior below is historical and has been removed; this release uses a permanent dark launcher icon.

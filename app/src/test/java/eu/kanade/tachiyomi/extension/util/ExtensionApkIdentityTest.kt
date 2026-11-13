@@ -8,7 +8,15 @@ import org.junit.jupiter.api.Test
 class ExtensionApkIdentityTest {
     @Test
     fun `authority follows runtime id for every distribution`() {
-        listOf("app.mihon", "app.mihon.dev", "app.mihon.foss", "app.mihon.debug", "app.mihon.benchmark")
+        listOf(
+            "app.miyomi",
+            "app.miyomi.dev",
+            "app.miyomi.foss",
+            "app.miyomi.debug",
+            "app.miyomi.benchmark",
+            "app.mihon",
+            "app.mihon.dev",
+        )
             .forEach { fileProviderAuthority(it) shouldBe "$it.provider" }
     }
 
@@ -22,6 +30,9 @@ class ExtensionApkIdentityTest {
 
     @Test
     fun `mismatched packages and wrong content types retain distinct errors`() {
+        shouldThrow<IllegalStateException> {
+            verifyExtensionApkIdentity("expected", null, comic = false)
+        }.message shouldBe "Downloaded file is not a valid extension APK"
         shouldThrow<IllegalStateException> {
             verifyExtensionApkIdentity("expected", "different", comic = true)
         }.message shouldBe "Downloaded APK has a different package name"

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension.util
 
 import android.content.Context
+import android.util.Log
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.base.ExtensionInstallerPreference
 import eu.kanade.tachiyomi.extension.model.Extension
@@ -9,6 +10,8 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
@@ -21,11 +24,23 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 class ExtensionInstallerTest {
+    @BeforeEach
+    fun stubAndroidLogging() {
+        mockkStatic(Log::class)
+        every { Log.d(any(), any()) } returns 0
+        every { Log.w(any(), any<String>()) } returns 0
+    }
+
+    @AfterEach
+    fun resetAndroidLogging() = unmockkStatic(Log::class)
+
     @TempDir lateinit var directory: File
 
     private val store = ExtensionStore(
@@ -44,7 +59,9 @@ class ExtensionInstallerTest {
 
     private fun installer(scope: kotlinx.coroutines.CoroutineScope): ExtensionInstaller {
         val context = mockk<Context> { every { cacheDir } returns directory }
-        val preference = mockk<ExtensionInstallerPreference>()
+        val preference = mockk<ExtensionInstallerPreference> {
+            every { get() } returns BasePreferences.ExtensionInstaller.LEGACY
+        }
         val preferences = mockk<BasePreferences> { every { extensionInstaller } returns preference }
         val network = mockk<NetworkHelper>()
         every { network.client } returns OkHttpClient.Builder().addInterceptor { chain ->
@@ -56,11 +73,11 @@ class ExtensionInstallerTest {
     }
 
     @Test
-    fun `missing APK reports status and URL and leaves no partial file`() = runTest {
+    fun `missing APK reports status without URL credentials and leaves no partial file`() = runTest {
         val installer = installer(backgroundScope)
-        val step = installer.downloadAndInstall(extension).first { it is InstallStep.Error } as InstallStep.Error
-        step.message shouldBe
-            "Download failed: HTTP 404 at https://raw.githubusercontent.com/example/extensions/repo/app.apk"
+        val step = installer.downloadAndInstall(extension.copy(apkUrl = extension.apkUrl + "?token=private-token"))
+            .first { it is InstallStep.Error } as InstallStep.Error
+        step.message shouldBe "Download failed: HTTP 404"
         directory.listFiles().orEmpty().size shouldBe 0
     }
 

@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.util.storage
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import eu.kanade.tachiyomi.BuildConfig
+import mihon.feature.extensions.ExtensionDiagnostics
 import java.io.File
 
 val Context.cacheImageDir: File
@@ -14,7 +16,13 @@ val Context.cacheImageDir: File
  * @param context context of application
  */
 fun File.getUriCompat(context: Context): Uri {
-    return FileProvider.getUriForFile(context, fileProviderAuthority(context.packageName), this)
+    val authority = fileProviderAuthority(context.packageName)
+    val provider = context.packageManager.resolveContentProvider(authority, 0)
+    ExtensionDiagnostics.debug {
+        "FileProvider: authority=$authority applicationId=${context.packageName} resolves=${provider != null}"
+    }
+    check(!BuildConfig.DEBUG || provider != null) { "FileProvider $authority does not resolve" }
+    return FileProvider.getUriForFile(context, authority, this)
 }
 
 internal fun fileProviderAuthority(applicationId: String): String = "$applicationId.provider"

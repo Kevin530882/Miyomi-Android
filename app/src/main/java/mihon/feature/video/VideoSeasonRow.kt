@@ -33,10 +33,11 @@ internal fun VideoSeasonRow(
     expanded: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    displayName: String = season.title,
 ) {
     val rotation by animateFloatAsState(if (expanded) 0f else 180f, label = "Season chevron")
     ListItem(
-        headlineContent = { Text(season.title) },
+        headlineContent = { Text(displayName) },
         supportingContent = if (season.contentInitialized) {
             { Text(stringResource(R.string.video_season_counts, episodes.size, episodes.count { it.watched })) }
         } else {

@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -65,6 +66,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.ListGroupHeader
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.components.material.TabText
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
@@ -108,6 +110,12 @@ data object UnifiedUpdatesTab : Tab {
         val videoVisible = updates.filter { videoState.filters.matches(it, downloadStates) }
         val videoUpdating by graph.videoLibrary.isUpdating.collectAsStateWithLifecycle()
         val state = rememberPagerState { 2 }
+        val badgeCounts by graph.updatesIndicators.counts.collectAsStateWithLifecycle()
+        LifecycleResumeEffect(state.settledPage) {
+            val tab = state.settledPage
+            graph.updatesIndicators.enter(tab)
+            onPauseOrDispose { graph.updatesIndicators.leave(tab) }
+        }
         val scope = rememberCoroutineScope()
         fun refreshVideos() {
             scope.launch {
@@ -165,7 +173,14 @@ data object UnifiedUpdatesTab : Tab {
                     MaterialTab(
                         selected = state.currentPage == index,
                         onClick = { scope.launch { state.animateScrollToPage(index) } },
-                        text = { Text(stringResource(title)) },
+                        text = {
+                            val count = if (index == 0) badgeCounts.first else badgeCounts.second
+                            TabText(
+                                stringResource(title),
+                                count.takeIf { it > 0 && state.settledPage != index },
+                                badgeText = if (count > 99) "99+" else null,
+                            )
+                        },
                     )
                 }
             }

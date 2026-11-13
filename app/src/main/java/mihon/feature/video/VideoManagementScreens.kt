@@ -180,7 +180,7 @@ data class VideoExtensionDetailsScreen(val pkg: String) : Screen() {
         }) { padding ->
             LazyColumn(contentPadding = padding) {
                 extension?.let { ext ->
-                    val listing = available.firstOrNull { it.pkgName == pkg && it.store.signingKey in ext.signatures }
+                    val listing = manager.listing(ext, available)
                     val store =
                         listing?.store
                             ?: manager.repositories.value.firstOrNull { it.signingKey in ext.signatures }?.toStore()
@@ -231,6 +231,29 @@ data class VideoExtensionDetailsScreen(val pkg: String) : Screen() {
                             },
                             icon = { AsyncImage(ext.icon, null, Modifier.size(112.dp)) },
                         )
+                    }
+                    ext.error?.let { message ->
+                        item {
+                            Column(Modifier.padding(16.dp)) {
+                                Text(message, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                                TextButton(onClick = {
+                                    scope.launchUiAction(context) { manager.reloadExtension(pkg) }
+                                }) {
+                                    Text(tachiyomi.presentation.core.i18n.stringResource(MR.strings.action_retry))
+                                }
+                                if (listing != null && listing.versionCode >= ext.versionCode) {
+                                    TextButton(onClick = {
+                                        scope.launchUiAction(context) { manager.install(listing) }
+                                    }) {
+                                        Text(
+                                            androidx.compose.ui.res.stringResource(
+                                                eu.kanade.tachiyomi.R.string.extension_reinstall,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     items(ext.sources, key = { it.id }) { source ->
                         TextPreferenceWidget(

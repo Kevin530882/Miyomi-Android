@@ -24,7 +24,7 @@ import tachiyomi.domain.category.model.Category
 @Inject
 @SingleIn(AppScope::class)
 class VideoStore(
-    context: Context,
+    private val context: Context,
     private val json: Json,
     @mihon.core.metro.AppCoroutineScope private val applicationScope: kotlinx.coroutines.CoroutineScope,
 ) : SQLiteOpenHelper(context, "video_media.db", null, 6) {
@@ -290,12 +290,14 @@ class VideoStore(
     }.flowOn(Dispatchers.IO)
 
     val library = revision.map { titlesInternal(true) }.flowOn(Dispatchers.IO)
-    val updates = revision.map {
+    val updateEntries = revision.map {
         val favorites = titlesInternal(true).associateBy { it.id }
         favorites.values.flatMap { title ->
             episodesInternal(title.id).filter { it.fetched > 0 }.map { VideoUpdate(title, it) }
-        }.sortedByDescending { it.episode.fetched }.take(500)
+        }.sortedByDescending { it.episode.fetched }
     }.flowOn(Dispatchers.IO)
+
+    val updates = updateEntries.map { it.take(500) }
 
     private fun titlesInternal(favoritesOnly: Boolean = false): List<VideoTitle> = readableDatabase.query(
         "titles",
@@ -406,12 +408,14 @@ class VideoStore(
         db.beginTransaction()
         try {
             val linked = videoSeasonsInWatchingOrder(seasons).map { season ->
-                require(season.sourceId == parent.sourceId && season.url != parent.url) { "Invalid season identity" }
-                require(season.parentId == null || season.parentId == parent.id) { "Season belongs to another series" }
+                require(videoSeasonBelongsTo(parent, season)) {
+                    context.getString(eu.kanade.tachiyomi.R.string.video_season_ownership_error)
+                }
                 saveInternal(
                     season.copy(
                         parentId = parent.id,
                         parentUrl = parent.url,
+                        fetchType = eu.kanade.tachiyomi.animesource.model.FetchType.Episodes,
                         favorite = false,
                         notifyOnInitialize = season.notifyOnInitialize ||
                             (parent.contentInitialized && !season.contentInitialized),

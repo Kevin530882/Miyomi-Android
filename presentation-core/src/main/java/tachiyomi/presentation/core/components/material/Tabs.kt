@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.sp
 import tachiyomi.presentation.core.components.Pill
 
 @Composable
-fun TabText(text: String, badgeCount: Int? = null) {
+fun TabText(text: String, badgeCount: Int? = null, badgeText: String? = null) {
     val pillAlpha = if (isSystemInDarkTheme()) 0.12f else 0.08f
 
     Layout(
@@ -23,7 +23,7 @@ fun TabText(text: String, badgeCount: Int? = null) {
             )
             if (badgeCount != null) {
                 Pill(
-                    text = "$badgeCount",
+                    text = badgeText ?: "$badgeCount",
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = pillAlpha),
                     fontSize = 10.sp,
                 )

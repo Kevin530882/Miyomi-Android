@@ -39,7 +39,10 @@ class VideoFollowupTest {
         "https://example.com/extensions.json",
     )
 
-    private fun manager(service: VideoExtensionStoreService): VideoExtensionManager {
+    private fun manager(
+        service: VideoExtensionStoreService,
+        scope: kotlinx.coroutines.CoroutineScope,
+    ): VideoExtensionManager {
         val preferences = mockk<SharedPreferences> {
             every { getString("repositories", any()) } returns Json.encodeToString(listOf(repository))
             every { getStringSet(any(), any()) } returns emptySet()
@@ -56,7 +59,7 @@ class VideoFollowupTest {
         val sources = mockk<SourcePreferences> {
             every { enabledContentWarnings.get() } returns ContentWarning.entries.toSet()
         }
-        return VideoExtensionManager(context, service, mockk(), Json, sources)
+        return VideoExtensionManager(context, service, mockk(), Json, sources, scope)
     }
 
     private fun service() = mockk<VideoExtensionStoreService> {
@@ -67,7 +70,7 @@ class VideoFollowupTest {
     @Test
     fun `available extensions load once including a cached empty catalog and refresh explicitly`() = runTest {
         val service = service()
-        val manager = manager(service)
+        val manager = manager(service, backgroundScope)
         manager.ensureAvailableLoaded()
         manager.catalogState.value shouldBe VideoExtensionCatalogState(loaded = true)
         manager.ensureAvailableLoaded()
@@ -84,7 +87,7 @@ class VideoFollowupTest {
             gate.await()
             Result.failure(IOException("Offline"))
         }
-        val manager = manager(service)
+        val manager = manager(service, backgroundScope)
         val first = async { manager.ensureAvailableLoaded() }
         runCurrent()
         manager.catalogState.value.loading shouldBe true

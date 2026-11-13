@@ -15,7 +15,6 @@ import kotlinx.serialization.json.okio.decodeFromBufferedSource
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import mihon.data.extension.model.NetworkExtensionStore
-import mihon.data.extension.model.NetworkLegacyExtension
 import mihon.data.extension.model.NetworkLegacyExtensionRepo
 import mihon.data.extension.model.toAvailableExtensions
 import mihon.domain.extension.model.ExtensionStore
@@ -31,24 +30,22 @@ class ExtensionStoreService(
     private val network: NetworkHelper,
     private val json: Json,
     private val protoBuf: ProtoBuf,
+    private val indexes: RepositoryIndexService,
 ) {
     suspend fun fetch(indexUrl: String): Result<ExtensionStore> = withContext(Dispatchers.IO) { fetchStore(indexUrl) }
 
     private suspend fun fetchStore(indexUrl: String): Result<ExtensionStore> {
         var updatedIndexUrl: String = extensionResourceUrl(indexUrl)
         return try {
-            val response = network.client.newCall(GET(updatedIndexUrl)).awaitSuccess()
+            val response = indexes.open(updatedIndexUrl)
+            updatedIndexUrl = response.request.url.toString()
             val store = response.body.source().decompressIfGzipped().use { source ->
-                val networkStore = when (source.peek().readByte()) {
+                val networkStore = when (
+                    repositoryFormat(source, json)
+                ) {
                     // "[..."
-                    0x5B.toByte() -> run {
-                        if (!indexUrl.endsWith("/index.min.json")) {
-                            throw IllegalArgumentException("Provided legacy store url is not valid")
-                        }
-                        updatedIndexUrl = updatedIndexUrl.replace("/index.min.json", "/repo.json")
-                        network.client.newCall(GET(updatedIndexUrl)).awaitSuccess().body.source().use {
-                            json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it)
-                        }
+                    0x5B.toByte() -> {
+                        return Result.success(indexes.legacy(source.readUtf8(), updatedIndexUrl))
                     }
                     // "{..."
                     0x7B.toByte() -> try {
@@ -69,8 +66,8 @@ class ExtensionStoreService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) {
-                "Failed to add extension store '$updatedIndexUrl'"
+            logcat(LogPriority.ERROR) {
+                "Failed to read extension repository"
             }
             Result.failure(e)
         }
@@ -83,7 +80,9 @@ class ExtensionStoreService(
                     GET(extensionResourceUrl(store.extensionListUrl!!)),
                 ).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
-                    when (source.peek().readByte()) {
+                    when (
+                        repositoryFormat(source, json)
+                    ) {
                         // "{..."
                         0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(source)
                         else -> protoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(
@@ -95,7 +94,9 @@ class ExtensionStoreService(
             } else if (!store.isLegacy) {
                 val response = network.client.newCall(GET(extensionResourceUrl(store.indexUrl))).awaitSuccess()
                 response.body.source().decompressIfGzipped().use { source ->
-                    when (source.peek().readByte()) {
+                    when (
+                        repositoryFormat(source, json)
+                    ) {
                         // "{..."
                         0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
                         else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
@@ -104,14 +105,13 @@ class ExtensionStoreService(
                         .toAvailableExtensions(store)
                 }
             } else {
-                val storeBaseUrl = extensionResourceUrl(store.indexUrl).removeSuffix("/repo.json")
-                val response = network.client.newCall(GET("$storeBaseUrl/index.min.json")).awaitSuccess()
-                response.body.source().use { source ->
-                    json.decodeFromBufferedSource<List<NetworkLegacyExtension>>(source)
-                        .map { it.toAvailableExtension(store, storeBaseUrl) }
+                val index = store.indexUrl.takeIf { it.endsWith("/index.min.json") || it.endsWith("/index.json") }
+                    ?: "${repositoryBase(store.indexUrl)}/index.min.json"
+                network.client.newCall(GET(extensionResourceUrl(index))).awaitSuccess().use { response ->
+                    parseLegacyRepository(json, response.body.string(), store)
                 }
             }
-            Result.success(extensions)
+            Result.success(repositoryContent(extensions, video = false, store.indexUrl))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -14,6 +14,7 @@ import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.data.extension.model.NetworkVideoExtensionStore
+import mihon.data.extension.service.RepositoryIndexService
 import mihon.data.extension.service.VideoExtensionStoreService
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
@@ -42,13 +43,13 @@ class VideoIntegrationTest {
         }.build()
         val network = mockk<NetworkHelper>()
         every { network.client } returns client
-        return VideoExtensionStoreService(network, json, ProtoBuf)
+        return VideoExtensionStoreService(network, json, ProtoBuf, RepositoryIndexService(network, json, mockk()))
     }
 
     @Test
     fun `legacy video repository index loads APK and source URLs`() = runTest {
         val index = """[
-            {"name":"Aniyomi: Test","pkg":"example.video","apk":"test.apk","lang":"en","code":1,
+            {"name":"Aniyomi: Test","pkg":"eu.kanade.tachiyomi.animeextension.en.test","apk":"test.apk","lang":"en","code":1,
             "version":"14.1","nsfw":0,"sources":[
             {"id":123,"lang":"en","name":"Test","baseUrl":"https://example.org"}]}]
         """.trimIndent()
@@ -58,7 +59,7 @@ class VideoIntegrationTest {
         val service = service(mapOf("/repo.json" to repo.toByteArray(), "/index.min.json" to index.toByteArray()))
         val store = service.fetch("https://repo.example/index.min.json").getOrThrow()
         val extension = service.getExtensions(store).getOrThrow().single()
-        extension.pkgName shouldBe "example.video"
+        extension.pkgName shouldBe "eu.kanade.tachiyomi.animeextension.en.test"
         extension.apkUrl shouldBe "https://repo.example/apk/test.apk"
         extension.sources.single().id shouldBe 123L
         extension.libVersion shouldBe 14.0
@@ -98,7 +99,7 @@ class VideoIntegrationTest {
             ),
         )
         val store = service.fetch("https://repo.example/index.pb").getOrThrow()
-        service.getExtensions(store).getOrThrow().single().pkgName shouldBe "example.video"
+        service.getExtensions(store).getOrThrow().single().pkgName shouldBe "eu.kanade.tachiyomi.animeextension.en.test"
     }
 
     @Test
@@ -191,7 +192,7 @@ class VideoIntegrationTest {
             listOf(
                 NetworkVideoExtensionStore.Extension(
                     name = "Test",
-                    packageName = "example.video",
+                    packageName = "eu.kanade.tachiyomi.animeextension.en.test",
                     resources = NetworkVideoExtensionStore.Resources(
                         "https://repo.example/test.apk",
                         "https://repo.example/icon.png",
@@ -210,9 +211,10 @@ class VideoIntegrationTest {
     private fun aniyomiProtobufFixture(torrent: Boolean = false): ByteArray {
         val source = integer(1, Long.MAX_VALUE - 1) + text(2, "Test") + text(3, "en")
         val resources = text(1, "https://repo.example/test.apk") + text(2, "https://repo.example/icon.png")
-        val extension = text(1, "Test") + text(2, "example.video") + message(3, resources) +
-            text(4, "17") + integer(5, 7) + text(6, "17.7") + integer(7, 1) +
-            integer(8, if (torrent) 1 else 0) + message(9, source)
+        val extension =
+            text(1, "Test") + text(2, "eu.kanade.tachiyomi.animeextension.en.test") + message(3, resources) +
+                text(4, "17") + integer(5, 7) + text(6, "17.7") + integer(7, 1) +
+                integer(8, if (torrent) 1 else 0) + message(9, source)
         return text(1, "Videos") + text(2, "VID") + text(3, signingKey) +
             message(4, text(1, "https://example.org")) + message(101, message(1, extension))
     }

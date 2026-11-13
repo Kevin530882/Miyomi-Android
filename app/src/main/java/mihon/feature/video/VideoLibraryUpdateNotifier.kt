@@ -23,7 +23,6 @@ import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
-import java.text.NumberFormat
 import java.util.UUID
 import mihon.icons.materialsymbols.R as MaterialSymbolsR
 
@@ -31,7 +30,7 @@ import mihon.icons.materialsymbols.R as MaterialSymbolsR
 internal class VideoLibraryUpdateNotifier(private val context: Context, workId: UUID) {
     private val hideContent get() = context.appGraph.securityPreferences.hideNotificationContent.get()
     private val builder = context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
-        setContentTitle(context.getString(R.string.video_library_screen_title))
+        setContentTitle(context.getString(R.string.updating_video_library))
         setSmallIcon(R.drawable.ic_miyomi_notification)
         setOngoing(true)
         setOnlyAlertOnce(true)
@@ -49,15 +48,7 @@ internal class VideoLibraryUpdateNotifier(private val context: Context, workId: 
         val now = SystemClock.elapsedRealtime()
         if (progress.current < progress.total && now - lastProgress < 500) return
         lastProgress = now
-        val percent = NumberFormat.getPercentInstance().format(
-            if (progress.total == 0) 0.0 else progress.current.toDouble() / progress.total,
-        )
-        builder.setContentTitle(
-            context.getString(
-                R.string.video_library_update_progress,
-                context.stringResource(MR.strings.notification_updating_progress, percent),
-            ),
-        )
+        builder.setContentTitle(context.getString(R.string.updating_video_library))
             .setContentText(context.getString(R.string.video_library_update_count, progress.current, progress.total))
             .setStyle(NotificationCompat.BigTextStyle().bigText(if (hideContent) null else progress.title?.title))
             .setProgress(progress.total.coerceAtLeast(1), progress.current, progress.total == 0)

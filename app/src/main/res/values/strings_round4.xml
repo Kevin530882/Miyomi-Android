@@ -1,0 +1,31 @@
+<resources>
+    <string name="extension_size_mismatch">Extension size differs from the repository index. Refresh the repository and retry.</string>
+    <string name="extension_checksum_mismatch">Extension checksum differs from the repository index. Refresh the repository and retry.</string>
+    <string name="extension_incompatible">Incompatible</string>
+    <string name="extension_reinstall">Reinstall from repository</string>
+    <string name="extension_incompatible_library">Built for extension library %1$s; supported: %2$s. Update Miyomi or choose a compatible build.</string>
+    <string name="extension_load_feature">This package is missing the video extension feature. Install the video build from its repository.</string>
+    <string name="extension_load_trust">Add and trust this extension’s repository in Videos → Extension repos.</string>
+    <string name="extension_load_metadata">Required extension metadata or entry class is missing. Reinstall the package from its repository.</string>
+    <string name="extension_load_sdk">This extension requires Android API %1$d or newer.</string>
+    <string name="extension_load_filtered">This extension is excluded by your content settings. Review the Browse filters.</string>
+    <string name="extension_load_classes">Could not load extension classes (%1$s). Update from its repository or report this error to its maintainer.</string>
+    <string name="repo_error_network">Could not reach the repository. Check your connection and retry.</string>
+    <string name="repo_error_404">Repository index not found (HTTP 404). Check the URL and branch.</string>
+    <string name="repo_error_json">The repository index is not valid JSON.</string>
+    <string name="repo_error_empty">The repository index is empty.</string>
+    <string name="repo_error_format">Unsupported repository format or no valid extension entries.</string>
+    <string name="repo_error_duplicate">This repository has already been added.</string>
+    <string name="repo_wrong_type_title">Different extension type</string>
+    <string name="repo_wrong_type_video">This repository contains Videos extensions. Add it to Videos instead?</string>
+    <string name="repo_wrong_type_comic">This repository contains Comics extensions. Add it to Comics instead?</string>
+    <string name="repo_add_correct">Add to the correct list</string>
+    <string name="repo_trust_title">Trust extension repository?</string>
+    <string name="repo_trust_message">%1$s\n%2$s\n\nSigning key (SHA-256):\n%3$s\n\nExtensions run code on this device. Check this key with the publisher.</string>
+    <string name="repo_trust_add">Trust and add</string>
+    <string name="repo_added">Repository added.</string>
+    <string name="video_season_number">Season %1$d</string>
+    <string name="video_season_ownership_error">Season belongs to another series</string>
+    <string name="updating_video_library">Updating video library</string>
+    <string name="updating_comic_library">Updating comic library</string>
+</resources>

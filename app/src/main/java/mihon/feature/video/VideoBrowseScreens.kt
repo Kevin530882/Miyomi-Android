@@ -62,11 +62,8 @@ fun videoBrowseTab(searchQuery: String?): TabContent {
     val navigator = LocalNavigator.currentOrThrow
     LaunchedEffect(Unit) { manager.refresh() }
     val pager = androidx.compose.foundation.pager.rememberPagerState { 3 }
-    val available by manager.available.collectAsStateWithLifecycle()
-    val installed by manager.installed.collectAsStateWithLifecycle()
-    val updates = installed.count { extension ->
-        available.any { it.pkgName == extension.pkg && it.versionCode > extension.versionCode }
-    }.takeIf { it > 0 }
+    val eligibleUpdates by manager.updates.collectAsStateWithLifecycle()
+    val updates = eligibleUpdates.size.takeIf { it > 0 }
     var refreshError by remember { mutableStateOf<String?>(null) }
     return TabContent(
         titleRes = MR.strings.label_videos,
@@ -214,6 +211,7 @@ private fun VideoExtensionsContent(
     val catalog by manager.catalogState.collectAsStateWithLifecycle()
     val installed by manager.installed.collectAsStateWithLifecycle()
     val errors by manager.errors.collectAsStateWithLifecycle()
+    val updates by manager.updates.collectAsStateWithLifecycle()
     var installing by remember { mutableStateOf<String?>(null) }
     var installJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var uninstall by remember { mutableStateOf<Extension.Installed?>(null) }
@@ -253,7 +251,7 @@ private fun VideoExtensionsContent(
         if (extension.pkgName == installing) InstallStep.Installing else InstallStep.Idle,
     )
     val adapted = installed.map { extension ->
-        val update = available.firstOrNull { it.pkgName == extension.pkg }
+        val update = manager.listing(extension, available)
         if (extension.error == null) {
             Extension.Loaded(
                 name = extension.name, pkgName = extension.pkg, versionName = extension.versionName,
@@ -264,7 +262,7 @@ private fun VideoExtensionsContent(
                 contentWarning = extension.contentWarning,
                 isShared = !extension.private, signatures = extension.signatures, pkgFactory = null,
                 sources = extension.sources.map { StubSource(it.id, it.lang, it.name) },
-                hasUpdate = update != null && update.versionCode > extension.versionCode, store = update?.store,
+                hasUpdate = updates.any { it.pkgName == extension.pkg }, store = update?.store,
             )
         } else {
             Extension.NotLoaded(
@@ -276,8 +274,7 @@ private fun VideoExtensionsContent(
                 isShared = !extension.private,
                 contentWarning = extension.contentWarning,
                 signatures = extension.signatures, store = update?.store,
-                hasUpdate =
-                update != null && update.versionCode > extension.versionCode,
+                hasUpdate = false,
                 reason = Extension.NotLoaded.Reason.Failed(extension.error, ""),
             )
         }
@@ -329,18 +326,11 @@ private fun VideoExtensionsContent(
         },
         onInstallExtension = ::install,
         onUninstallExtension = ::requestUninstall,
-        onUpdateExtension = { extension -> available.firstOrNull { it.pkgName == extension.pkgName }?.let(::install) },
+        onUpdateExtension = { extension -> updates.firstOrNull { it.pkgName == extension.pkgName }?.let(::install) },
         onTrustExtension = { navigator.push(VideoExtensionDetailsScreen(it.pkgName)) },
         onOpenExtension = { navigator.push(VideoExtensionDetailsScreen(it.pkgName)) },
         onClickUpdateAll = {
-            installAll(
-                adapted.filter { it.hasUpdate }.mapNotNull { extension ->
-                    available.firstOrNull {
-                        it.pkgName ==
-                            extension.pkgName
-                    }
-                },
-            )
+            installAll(updates)
         },
         onRefresh = {
             clearRefreshError()

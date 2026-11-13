@@ -56,6 +56,11 @@ class ExtensionStoresScreen(
 
         when (val dialog = successState.dialog) {
             null -> {}
+            is ExtensionStoreDialog.WrongContent -> mihon.feature.extensions.RepositoryContentDialog(
+                video = true,
+                onConfirm = { viewModel.addVideoRepo(dialog.url) },
+                onDismiss = viewModel::dismissDialog,
+            )
             is ExtensionStoreDialog.Create -> {
                 ExtensionStoreCreateDialog(
                     onDismissRequest = viewModel::dismissDialog,

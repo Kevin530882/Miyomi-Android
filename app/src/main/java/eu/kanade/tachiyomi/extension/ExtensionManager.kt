@@ -39,6 +39,8 @@ import mihon.core.metro.AppCoroutineScope
 import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.repository.ExtensionStoreRepository
+import mihon.feature.extensions.confirmExtensionOrigin
+import mihon.feature.extensions.extensionOrigin
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
@@ -74,16 +76,17 @@ class ExtensionManager(
 
     private val loadedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.Loaded>())
     val loadedExtensionsFlow = loadedExtensionMapFlow.mapExtensionsWhenInitialized()
+    val updatesCount = loadedExtensionsFlow.map { extensions -> extensions.count { it.hasUpdate && !it.isObsolete } }
+        .stateIn(scope, SharingStarted.Eagerly, 0)
 
     // Every store's listing, since more than one store can list the same extension
     private val availableExtensionListFlow = MutableStateFlow(emptyList<Extension.Available>())
 
-    // Stores sharing a signing key serve the same apks, so only the newest of their listings is shown. Stores
-    // with different keys offer different apks, each installable, so each keeps its own.
+    // Keep each repository visible even if it shares a package and signing key with another repository.
     val availableExtensionsFlow = availableExtensionListFlow
         .map { extensions ->
             extensions
-                .groupBy { it.pkgName to it.store.signingKey }
+                .groupBy { it.pkgName to it.store.indexUrl }
                 .values
                 .map { listings ->
                     listings.maxWith(compareBy<Extension.Available> { it.versionCode }.thenBy { it.libVersion })
@@ -93,6 +96,8 @@ class ExtensionManager(
 
     private val notLoadedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.NotLoaded>())
     val notLoadedExtensionsFlow = notLoadedExtensionMapFlow.mapExtensionsWhenInitialized()
+
+    private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages.isSet()
 
     init {
         scope.launch(Dispatchers.IO) {
@@ -114,9 +119,11 @@ class ExtensionManager(
             initialized.await()
             extensionStoreRepository.getAllAsFlow().collect(::assignStores)
         }
+        scope.launch(Dispatchers.IO) {
+            initialized.await()
+            checkForUpdates()
+        }
     }
-
-    private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages.isSet()
 
     suspend fun getLoadedExtensions(): List<Extension.Loaded> {
         initialized.await()
@@ -165,6 +172,7 @@ class ExtensionManager(
     private suspend fun loadExtensions() = loadMutex.withLock {
         try {
             val extensions = ExtensionLoader.loadExtensions(context, loadedExtensionMapFlow.value)
+            extensions.forEach { context.confirmExtensionOrigin(it) }
 
             loadedExtensionMapFlow.value = extensions
                 .filterIsInstance<Extension.Loaded>()
@@ -374,12 +382,14 @@ class ExtensionManager(
     private inner class InstallationListener : ExtensionInstallReceiver.Listener {
 
         override suspend fun onExtensionLoaded(extension: Extension.Loaded) = loadMutex.withLock {
+            context.confirmExtensionOrigin(extension)
             registerExtension(extension)
             notLoadedExtensionMapFlow.update { it - extension.pkgName }
             refreshStatuses()
         }
 
         override suspend fun onExtensionNotLoaded(extension: Extension.NotLoaded) = loadMutex.withLock {
+            context.confirmExtensionOrigin(extension)
             loadedExtensionMapFlow.update { it - extension.pkgName }
             notLoadedExtensionMapFlow.update { it + extension }
             refreshStatuses()
@@ -398,24 +408,21 @@ class ExtensionManager(
      */
     private fun refreshStatuses() {
         val available = availableExtensionListFlow.value
-        if (available.isNotEmpty()) {
-            loadedExtensionMapFlow.update { current ->
-                current.mapValues { (_, extension) ->
-                    val listing = extension.findListing(available)
-                    extension.copy(
-                        hasUpdate = extension.findUpdate(available) != null,
-                        isObsolete = listing == null,
-                        store = if (stores.isEmpty()) extension.store else extension.pickStore(),
-                    )
-                }
+        loadedExtensionMapFlow.update { current ->
+            current.mapValues { (_, extension) ->
+                val assigned = extension.copy(
+                    isObsolete = available.isNotEmpty() && extension.findListing(available) == null,
+                    store = if (stores.isEmpty()) extension.store else extension.pickStore(),
+                )
+                assigned.copy(hasUpdate = assigned.findUpdate(available) != null)
             }
-            notLoadedExtensionMapFlow.update { current ->
-                current.mapValues { (_, extension) ->
-                    extension.copy(
-                        hasUpdate = extension.findUpdate(available) != null,
-                        store = if (stores.isEmpty()) extension.store else extension.pickStore(),
-                    )
-                }
+        }
+        notLoadedExtensionMapFlow.update { current ->
+            current.mapValues { (_, extension) ->
+                extension.copy(
+                    hasUpdate = false,
+                    store = if (stores.isEmpty()) extension.store else extension.pickStore(),
+                )
             }
         }
         updatePendingUpdatesCount()
@@ -427,6 +434,7 @@ class ExtensionManager(
      */
     private fun Extension.Installed.pickStore(): ExtensionStore? {
         val signingStores = stores.filter { it.signingKey in signatures }
+        signingStores.firstOrNull { it.indexUrl == context.extensionOrigin(pkgName) }?.let { return it }
         val listedBy = availableExtensionListFlow.value
             .filter { it.pkgName == pkgName }
             .mapTo(HashSet()) { it.store.indexUrl }
@@ -444,8 +452,7 @@ class ExtensionManager(
     }
 
     private fun updatePendingUpdatesCount() {
-        val pendingUpdateCount = (loadedExtensionMapFlow.value.values + notLoadedExtensionMapFlow.value.values)
-            .count { it.hasUpdate }
+        val pendingUpdateCount = loadedExtensionMapFlow.value.values.count { it.hasUpdate && !it.isObsolete }
         preferences.extensionUpdatesCount.set(pendingUpdateCount)
         if (pendingUpdateCount == 0) {
             extensionUpdateNotifier.dismiss()

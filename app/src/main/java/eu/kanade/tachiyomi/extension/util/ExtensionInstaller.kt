@@ -31,8 +31,12 @@ import mihon.app.di.appGraph
 import mihon.core.metro.AppCoroutineScope
 import mihon.data.extension.service.extensionResourceUrl
 import mihon.feature.extensions.CompiledComicExtensions
+import mihon.feature.extensions.ExtensionDiagnostics
+import mihon.feature.extensions.isCompiledExtensionImport
+import mihon.feature.extensions.stageExtensionOrigin
 import mihon.feature.extensions.unwrapExtensionApk
 import mihon.feature.extensions.validateCompiledReplacement
+import mihon.feature.extensions.verifyRepositoryFile
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
@@ -87,20 +91,28 @@ class ExtensionInstaller(
             try {
                 step.value = InstallStep.Downloading
                 val request = Request.Builder().url(extensionResourceUrl(extension.apkUrl)).build()
-                logcat(LogPriority.DEBUG) {
-                    "Extension download: expected=${extension.pkgName}, version=${extension.versionCode}, " +
-                        "url=${request.url.newBuilder().query(null).build()}, local=${localFile != null}"
+                ExtensionDiagnostics.debug {
+                    "Start: name=${extension.name} pkg=${extension.pkgName} version=${extension.versionCode} " +
+                        "url=${ExtensionDiagnostics.url(extension.apkUrl)} path=" +
+                        (
+                            if (isUpdateForPrivatelyInstalled ||
+                                extensionInstaller.get() == BasePreferences.ExtensionInstaller.PRIVATE
+                            ) {
+                                "private"
+                            } else {
+                                "system:${extensionInstaller.get()}"
+                            }
+                            )
                 }
                 if (localFile != null) {
                     require(localFile.length() in 1..100L * 1024 * 1024) { "Invalid extension file size" }
                     localFile.copyTo(tmpFile, overwrite = true)
                 } else {
                     httpClient.newCall(request).await().use { response ->
+                        ExtensionDiagnostics.debug { "Content type: ${response.header("Content-Type")}" }
                         if (!response.isSuccessful) {
                             throw IOException(
-                                "Download failed: HTTP ${response.code} at ${response.request.url.newBuilder().query(
-                                    null,
-                                ).build()}",
+                                "Download failed: HTTP ${response.code}",
                             )
                         }
                         // Interruptible so cancelInstall stops the body read too
@@ -123,26 +135,34 @@ class ExtensionInstaller(
                 }
 
                 // The store's index names the apk, but nothing ties what's served there to the store's key
-                runInterruptible { unwrapExtensionApk(tmpFile, extension.apkUrl) }
+                ExtensionDiagnostics.downloaded(tmpFile, context.cacheDir)
+                verifyRepositoryFile(tmpFile, extension, context)
+                val compiledImport = isCompiledExtensionImport(localFile)
+                if (compiledImport) runInterruptible { unwrapExtensionApk(tmpFile, localFile!!.name) }
                 val packageInfo = ExtensionLoader.getArchivePackageInfo(context, tmpFile)
-                if (packageInfo == null) {
+                ExtensionDiagnostics.debug {
+                    "Verify: expected=${extension.pkgName} actual=${packageInfo?.packageName} " +
+                        "version=${packageInfo?.let { PackageInfoCompat.getLongVersionCode(it) }}"
+                }
+                if (packageInfo == null && compiledImport) {
                     ensureActive()
                     step.value = InstallStep.Installing
                     CompiledComicExtensions.install(context, tmpFile, extension)
+                    context.stageExtensionOrigin(extension)
                     ExtensionInstallReceiver.notifyReplaced(context, extension.pkgName)
                     tmpFile.delete()
                     step.value = InstallStep.Installed
                     return@launch
                 }
-                logcat(LogPriority.DEBUG) {
-                    "Extension APK: expected=${extension.pkgName}, actual=${packageInfo.packageName}, " +
-                        "version=${PackageInfoCompat.getLongVersionCode(packageInfo)}"
+                if (packageInfo?.packageName != extension.pkgName) {
+                    ExtensionDiagnostics.failure(extension.pkgName, packageInfo?.packageName)
                 }
                 verifyExtensionApkIdentity(
                     extension.pkgName,
-                    packageInfo.packageName,
-                    ExtensionLoader.isPackageAnExtension(packageInfo),
+                    packageInfo?.packageName,
+                    packageInfo?.let(ExtensionLoader::isPackageAnExtension) == true,
                 )
+                checkNotNull(packageInfo)
                 validateCompiledReplacement(
                     File(context.filesDir, "exts"),
                     context.appGraph.json,
@@ -156,13 +176,14 @@ class ExtensionInstaller(
 
                 ensureActive()
                 step.value = InstallStep.Installing
+                context.stageExtensionOrigin(extension)
                 installApk(downloadId, tmpFile, packageInfo, isUpdateForPrivatelyInstalled)
             } catch (e: Exception) {
                 if (e is CancellationException) {
                     tmpFile.delete()
                     throw e
                 }
-                logcat(LogPriority.INFO, e)
+                ExtensionDiagnostics.installFailure(extension.pkgName, e)
                 tmpFile.delete()
                 step.value = InstallStep.Error(e.message ?: e.javaClass.simpleName)
             }

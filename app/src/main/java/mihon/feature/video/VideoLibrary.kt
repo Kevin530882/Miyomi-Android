@@ -54,7 +54,7 @@ class VideoLibrary(private val store: VideoStore, private val extensions: VideoE
 
     private suspend fun refreshInternal(title: VideoTitle, newSeason: Boolean = false): List<VideoTitle> {
         val source = extensions.source(title.sourceId)
-        return if (title.fetchType == FetchType.Seasons) {
+        return if (title.parentId == null && title.fetchType == FetchType.Seasons) {
             val previous = store.seasons(title.id)
             val result = source.getAnimeSeasonUpdate(title.toSource(), previous.map { it.toSource() }, true, true)
             val parent = store.save(
@@ -91,15 +91,25 @@ class VideoLibrary(private val store: VideoStore, private val extensions: VideoE
             linked
         } else {
             val result = source.getAnimeEpisodeUpdate(
-                title.toSource(),
+                (if (title.parentId != null) title.copy(fetchType = FetchType.Episodes) else title).toSource(),
                 store.episodes(title.id).map {
                     it.toSource()
                 },
                 true,
                 true,
             )
-            val updated = store.save((store.title(title.id) ?: title).withDetails(result.anime))
-            if (updated.fetchType == FetchType.Seasons) return refreshInternal(updated)
+            val details = (store.title(title.id) ?: title).withDetails(result.anime)
+            // Legacy sources return series metadata for a season URL. A linked season remains a leaf.
+            val updated = store.save(
+                if (title.parentId !=
+                    null
+                ) {
+                    details.copy(fetchType = FetchType.Episodes)
+                } else {
+                    details
+                },
+            )
+            if (updated.parentId == null && updated.fetchType == FetchType.Seasons) return refreshInternal(updated)
             store.syncEpisodes(
                 title.id,
                 result.episodes.map { episode ->

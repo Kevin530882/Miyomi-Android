@@ -25,12 +25,16 @@ import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import mihon.app.di.appGraph
+import mihon.data.extension.service.RepositoryContentMismatch
+import mihon.feature.extensions.RepositoryContentDialog
+import mihon.feature.extensions.repositoryError
 import kotlin.coroutines.cancellation.CancellationException
 
 data object VideoRepositoriesScreen : Screen() {
     @Composable
     override fun Content() {
         val context = LocalContext.current
+        val repositoryAddedMessage = stringResource(R.string.repo_added)
         val manager = context.appGraph.videoExtensions
         val repositories by manager.repositories.collectAsStateWithLifecycle()
         val navigator = LocalNavigator.currentOrThrow
@@ -40,6 +44,7 @@ data object VideoRepositoriesScreen : Screen() {
         var error by remember { mutableStateOf<String?>(null) }
         var pending by remember { mutableStateOf<VideoRepository?>(null) }
         var deleting by remember { mutableStateOf<VideoRepository?>(null) }
+        var wrongContent by remember { mutableStateOf<String?>(null) }
         fun runAction(action: suspend () -> Unit) {
             scope.launchUiAction(context) {
                 busy = true
@@ -49,7 +54,7 @@ data object VideoRepositoriesScreen : Screen() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    error = e.message ?: "Video repository operation failed"
+                    if (e is RepositoryContentMismatch) wrongContent = e.url else error = context.repositoryError(e)
                 } finally {
                     busy = false
                 }
@@ -88,17 +93,16 @@ data object VideoRepositoriesScreen : Screen() {
                 storeIndexUrls = repositories.map { it.indexUrl }.toSet(),
                 onBrowse = browseFile,
                 processing = busy,
-                errorMessage = null,
+                errorMessage = error,
             )
         }
         pending?.let { repo ->
             AlertDialog(
                 onDismissRequest = { if (!busy) pending = null },
-                title = { Text("Trust video repository?") },
+                title = { Text(stringResource(R.string.repo_trust_title)) },
                 text = {
                     Text(
-                        "${repo.name}\n${repo.website}\n\nSigning key (SHA-256):\n${repo.signingKey}\n\n" +
-                            "Extensions run code on this device. Check this key with the repository publisher.",
+                        stringResource(R.string.repo_trust_message, repo.name, repo.website, repo.signingKey),
                     )
                 },
                 confirmButton = {
@@ -106,11 +110,16 @@ data object VideoRepositoriesScreen : Screen() {
                         runAction {
                             manager.addRepository(repo)
                             pending = null
-                            context.toast("Repository added. Pull to refresh Extensions to load its listing.")
+                            manager.refresh()
+                            context.toast(repositoryAddedMessage)
                         }
-                    }) { Text("Trust and add") }
+                    }) { Text(stringResource(R.string.repo_trust_add)) }
                 },
-                dismissButton = { TextButton(enabled = !busy, onClick = { pending = null }) { Text("Cancel") } },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        pending = null
+                    }) { Text(stringResource(android.R.string.cancel)) }
+                },
             )
         }
         deleting?.let { repo ->
@@ -120,6 +129,16 @@ data object VideoRepositoriesScreen : Screen() {
                 storeName = repo.name,
                 storeIndexUrl = repo.indexUrl,
             )
+        }
+        wrongContent?.let { url ->
+            RepositoryContentDialog(video = false, onConfirm = {
+                wrongContent = null
+                runAction {
+                    context.appGraph.extensionStoreRepository.insert(url).getOrThrow()
+                    context.appGraph.extensionManager.findAvailableExtensions()
+                    adding = false
+                }
+            }, onDismiss = { wrongContent = null })
         }
         VideoErrorToast(error)
     }

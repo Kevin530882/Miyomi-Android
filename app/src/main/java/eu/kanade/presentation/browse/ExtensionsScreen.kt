@@ -312,8 +312,14 @@ private fun ExtensionItem(
 
     BaseBrowseItem(
         modifier = modifier,
-        onClickItem = { onClickItem(extension) },
-        onLongClickItem = { onLongClickItem(extension) },
+        onClickItem = { if (extension !is Extension.Available || extension.isCompatible) onClickItem(extension) },
+        onLongClickItem = {
+            if (extension !is Extension.Available ||
+                extension.isCompatible
+            ) {
+                onLongClickItem(extension)
+            }
+        },
         icon = {
             ExtensionItemIcon(extension = extension, installStep = installStep, iconProvider = iconProvider)
         },
@@ -365,6 +371,24 @@ private fun ExtensionItemContent(
         }
 
         ExtensionItemMetadata(extension = extension, installStep = installStep)
+        if (extension is Extension.Available && !extension.isCompatible) {
+            Text(
+                text = androidx.compose.ui.res.stringResource(
+                    eu.kanade.tachiyomi.R.string.extension_incompatible_library,
+                    extension.libVersion.toString(),
+                    if (extension.pkgName.startsWith(
+                            "eu.kanade.tachiyomi.animeextension.",
+                        )
+                    ) {
+                        "14, 16, 17"
+                    } else {
+                        "1.4, 1.6"
+                    },
+                ),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         if (installStep is InstallStep.Error) {
             Text(
                 text = installStep.message,
@@ -498,6 +522,14 @@ private fun ExtensionItemActions(
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (extension is Extension.Available && !extension.isCompatible) {
+            Text(
+                androidx.compose.ui.res.stringResource(eu.kanade.tachiyomi.R.string.extension_incompatible),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            return@Row
+        }
         if (!installStep.isCompleted()) {
             IconButton(onClick = { onClickItemCancel(extension) }) {
                 Icon(
