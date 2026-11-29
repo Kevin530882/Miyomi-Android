@@ -9,7 +9,6 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.okio.decodeFromBufferedSource
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -47,15 +46,20 @@ class VideoExtensionStoreService(
                 ) {
                     // "[..."
                     0x5B.toByte() -> {
-                        return Result.success(indexes.legacy(source.readUtf8(), updatedIndexUrl))
+                        return Result.success(indexes.legacy(source.readUtf8(), updatedIndexUrl, ::fetchStore))
                     }
                     // "{..."
                     0x7B.toByte() -> try {
                         json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(source.peek())
                     } catch (_: IllegalArgumentException) {
-                        json.decodeFromBufferedSource<NetworkVideoExtensionStore>(source)
+                        readRepositoryJson<NetworkVideoExtensionStore>(source, json, video = true)
                     }
-                    else -> protoBuf.decodeFromByteArray<NetworkVideoExtensionStore>(source.readByteArray())
+                    else -> readRepositoryProto<NetworkVideoExtensionStore>(
+                        source,
+                        protoBuf,
+                        video = true,
+                        url = updatedIndexUrl,
+                    )
                 }
 
                 if (networkStore is NetworkLegacyExtensionRepo && networkStore.indexV2 != null) {
@@ -68,8 +72,8 @@ class VideoExtensionStoreService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR) {
-                "Failed to read extension repository"
+            logcat(LogPriority.ERROR, e) {
+                "Failed to read extension repository: $updatedIndexUrl"
             }
             Result.failure(e)
         }
@@ -86,9 +90,17 @@ class VideoExtensionStoreService(
                         repositoryFormat(source, json)
                     ) {
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkVideoExtensionStore.ExtensionList>(source)
-                        else -> protoBuf.decodeFromByteArray<NetworkVideoExtensionStore.ExtensionList>(
-                            source.readByteArray(),
+                        0x7B.toByte() -> readRepositoryJson<NetworkVideoExtensionStore.ExtensionList>(
+                            source,
+                            json,
+                            video = true,
+                        )
+                        else -> readRepositoryProto<NetworkVideoExtensionStore.ExtensionList>(
+                            source,
+                            protoBuf,
+                            video = true,
+                            url = store.indexUrl,
+                            listOnly = true,
                         )
                     }
                         .toAvailableExtensions(store)
@@ -100,8 +112,13 @@ class VideoExtensionStoreService(
                         repositoryFormat(source, json)
                     ) {
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkVideoExtensionStore>(source)
-                        else -> protoBuf.decodeFromByteArray<NetworkVideoExtensionStore>(source.readByteArray())
+                        0x7B.toByte() -> readRepositoryJson<NetworkVideoExtensionStore>(source, json, video = true)
+                        else -> readRepositoryProto<NetworkVideoExtensionStore>(
+                            source,
+                            protoBuf,
+                            video = true,
+                            url = store.indexUrl,
+                        )
                     }
                         .extensionList!!
                         .toAvailableExtensions(store)
@@ -117,6 +134,7 @@ class VideoExtensionStoreService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to get video extensions from ${store.indexUrl}" }
             Result.failure(e)
         }
     }

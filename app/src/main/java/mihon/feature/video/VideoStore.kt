@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -288,6 +289,10 @@ class VideoStore(
             VideoLibraryEntry(title, episodesInternal(title.id), tracksInternal(title.id))
         }
     }.flowOn(Dispatchers.IO)
+
+    internal val libraryKeys = revision.map {
+        titlesInternal(true).map { it.sourceId to it.url }.toSet()
+    }.flowOn(Dispatchers.IO).stateIn(applicationScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptySet())
 
     val library = revision.map { titlesInternal(true) }.flowOn(Dispatchers.IO)
     val updateEntries = revision.map {

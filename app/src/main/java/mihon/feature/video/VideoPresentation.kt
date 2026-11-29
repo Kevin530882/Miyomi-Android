@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -109,11 +110,34 @@ internal fun VideoArtwork(
 internal fun videoCustomCover(context: Context, title: VideoTitle) =
     File(context.filesDir, "video_covers/${title.id}.png")
 
+/** Shared observable identity set; no per-card database lookups or title matching. */
+@Composable
+internal fun VideoSourceArtwork(title: VideoTitle, modifier: Modifier = Modifier, showLoading: Boolean = false) {
+    val keys by LocalContext.current.appGraph.videoStore.libraryKeys.collectAsStateWithLifecycle()
+    val favorite = (title.sourceId to title.url) in keys
+    Box(modifier) {
+        VideoArtwork(
+            title,
+            modifier = Modifier.fillMaxSize().alpha(
+                if (favorite) {
+                    eu.kanade.presentation.library.components.CommonMangaItemDefaults.BrowseFavoriteCoverAlpha
+                } else {
+                    1f
+                },
+            ),
+            showLoading = showLoading,
+        )
+        Row(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+            eu.kanade.presentation.browse.components.InLibraryBadge(enabled = favorite)
+        }
+    }
+}
+
 @Composable
 internal fun VideoGridItem(title: VideoTitle, modifier: Modifier = Modifier, open: () -> Unit) {
     Box(modifier.clip(MaterialTheme.shapes.small).clickable(onClick = open).padding(4.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.67f).clip(RoundedCornerShape(4.dp))) {
-            VideoArtwork(title, modifier = Modifier.fillMaxSize())
+            VideoSourceArtwork(title, modifier = Modifier.fillMaxSize())
             CoverTextOverlay(title = title.title)
         }
     }

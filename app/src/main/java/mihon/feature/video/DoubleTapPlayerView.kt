@@ -11,12 +11,15 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import eu.kanade.tachiyomi.R
 import kotlin.math.abs
@@ -32,6 +35,42 @@ class DoubleTapPlayerView @JvmOverloads constructor(
     private var feedback: TextView? = null
     private var boosting = false
     private var scrubbing = false
+    val isGestureScrubbing get() = scrubbing
+    var onZoomChanged: ((Boolean) -> Unit)? = null
+    private var multiTouch = false
+    private var pinchScale = 1f
+    private var pinchToggled = false
+    private var controlsBeforeScrub = false
+    private var scrubTimeline: DefaultTimeBar? = null
+    private val scale = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                pinchScale = 1f
+                pinchToggled = false
+                return true
+            }
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                pinchScale *= detector.scaleFactor
+                if (!pinchToggled && (pinchScale >= 1.15f || pinchScale <= 0.85f)) {
+                    val fill = pinchScale >= 1.15f
+                    resizeMode =
+                        if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    onZoomChanged?.invoke(fill)
+                    showFeedback(
+                        context.getString(
+                            if (fill) R.string.video_player_zoom_fill else R.string.video_player_zoom_original,
+                        ),
+                        Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                    )
+                    removeCallbacks(hideFeedback)
+                    postDelayed(hideFeedback, 1500)
+                    pinchToggled = true
+                }
+                return true
+            }
+        },
+    )
     private var adjustingLevel = false
     private var brightnessGesture = false
     private var startLevel = 0f
@@ -52,7 +91,9 @@ class DoubleTapPlayerView @JvmOverloads constructor(
     private var seekPosition = 0L
     private var dragDown: MotionEvent? = null
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val hideFeedback = Runnable { feedback?.visibility = View.GONE }
+    private val hideFeedback = Runnable {
+        feedback?.animate()?.alpha(0f)?.setDuration(180)?.withEndAction { feedback?.visibility = View.GONE }?.start()
+    }
     private val gestures = GestureDetector(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
@@ -90,8 +131,10 @@ class DoubleTapPlayerView @JvmOverloads constructor(
                         if (!canSeek(current) || current.duration <= 0) return false
                         scrubbing = true
                         controllerTimeout = controllerShowTimeoutMs
+                        controlsBeforeScrub = isControllerFullyVisible
                         controllerShowTimeoutMs = 0
-                        showController()
+                        setControllerAnimationEnabled(false)
+                        hideController()
                     }
                 }
                 if (adjustingLevel) {
@@ -122,6 +165,7 @@ class DoubleTapPlayerView @JvmOverloads constructor(
     )
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (useController && event.pointerCount > 1) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dragDown?.recycle()
@@ -173,6 +217,22 @@ class DoubleTapPlayerView @JvmOverloads constructor(
             startPosition = player?.currentPosition ?: 0
             captureLevel()
         }
+        scale.onTouchEvent(event)
+        if (event.pointerCount > 1 || multiTouch) {
+            if (!multiTouch) {
+                resetGesture()
+                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                gestures.onTouchEvent(cancel)
+                cancel.recycle()
+                multiTouch = true
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL
+            ) {
+                multiTouch = false
+            }
+            return true
+        }
         gestures.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_UP -> {
@@ -187,13 +247,33 @@ class DoubleTapPlayerView @JvmOverloads constructor(
     private fun canSeek(current: Player) = current.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) &&
         current.isCurrentMediaItemSeekable
 
+    fun prepareForPictureInPicture() {
+        resetGesture()
+        removeCallbacks(hideFeedback)
+        removeCallbacks(hideLevel)
+        feedback?.animate()?.cancel()
+        feedback?.visibility = View.GONE
+        levelIndicator?.animate()?.cancel()
+        levelIndicator?.visibility = View.GONE
+        scrubTimeline?.visibility = View.GONE
+        useController = false
+        hideController()
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+
     fun resetGesture() {
         if (boosting) player?.setPlaybackSpeed(1f)
         if (boosting || scrubbing) {
             removeCallbacks(hideFeedback)
             postDelayed(hideFeedback, 300)
         }
-        if (scrubbing) controllerShowTimeoutMs = controllerTimeout
+        if (scrubbing) {
+            scrubTimeline?.visibility = View.GONE
+            feedback?.visibility = View.GONE
+            if (controlsBeforeScrub) showController() else hideController()
+            controllerShowTimeoutMs = controllerTimeout
+            setControllerAnimationEnabled(true)
+        }
         if (adjustingLevel) {
             removeCallbacks(hideLevel)
             postDelayed(hideLevel, 250)
@@ -245,29 +325,33 @@ class DoubleTapPlayerView @JvmOverloads constructor(
     }
 
     private fun showScrubFeedback(duration: Long) {
-        showFeedback(timestamp(seekPosition), Gravity.TOP or Gravity.LEFT, persistent = true)
-        val label = feedback ?: return
-        label.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
-        val timeline = findViewById<View>(androidx.media3.ui.R.id.exo_progress)
-        val bounds = Rect()
-        if (timeline != null) {
-            timeline.getDrawingRect(bounds)
-            offsetDescendantRectToMyCoords(timeline, bounds)
-            bounds.left += timeline.paddingLeft
-            bounds.right -= timeline.paddingRight
-        } else {
-            bounds.set(dp(16), height - dp(64), width - dp(16), height)
+        showFeedback(
+            "${timestamp(seekPosition)} / ${timestamp(duration)}",
+            Gravity.BOTTOM or Gravity.LEFT,
+            persistent = true,
+        )
+        feedback?.apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+            layoutParams =
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.LEFT,
+                ).apply {
+                    leftMargin = dp(12)
+                    bottomMargin = dp(12)
+                }
         }
-        val targetX = bounds.left + bounds.width() * (seekPosition.toDouble() / duration).toFloat()
-        label.layoutParams =
-            FrameLayout.LayoutParams(label.measuredWidth, label.measuredHeight, Gravity.TOP or Gravity.LEFT).apply {
-                leftMargin =
-                    (targetX - label.measuredWidth / 2f).roundToInt().coerceIn(
-                        0,
-                        (width - label.measuredWidth).coerceAtLeast(0),
-                    )
-                topMargin = (bounds.top - label.measuredHeight - dp(8)).coerceAtLeast(0)
-            }
+        val overlay = overlayFrameLayout ?: return
+        val bar = scrubTimeline ?: DefaultTimeBar(context).also {
+            overlay.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(12), Gravity.BOTTOM))
+            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            scrubTimeline = it
+        }
+        bar.visibility = View.VISIBLE
+        bar.setDuration(duration)
+        bar.setPosition(seekPosition)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
@@ -293,6 +377,12 @@ class DoubleTapPlayerView @JvmOverloads constructor(
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             overlay.addView(this)
             feedback = this
+        }
+        label.animate().cancel()
+        label.alpha = 1f
+        label.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xAA000000.toInt())
+            cornerRadius = dp(6).toFloat()
         }
         label.text = text
         label.layoutParams = FrameLayout.LayoutParams(

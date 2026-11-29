@@ -35,7 +35,7 @@ class ExtensionApkIdentityTest {
         }.message shouldBe "Downloaded file is not a valid extension APK"
         shouldThrow<IllegalStateException> {
             verifyExtensionApkIdentity("expected", "different", comic = true)
-        }.message shouldBe "Downloaded APK has a different package name"
+        }.message shouldBe "Downloaded APK package mismatch: expected=expected actual=different"
         shouldThrow<IllegalStateException> {
             verifyExtensionApkIdentity("same", "same", comic = false)
         }.message shouldBe "Downloaded APK is not a Comics extension"

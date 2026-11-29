@@ -66,7 +66,11 @@ class RepositoryIndexService(private val network: NetworkHelper, private val jso
     private suspend fun request(url: String) = checked(rawRequest(url))
 
     /** An array-only repository can be trusted by the certificate of its first signed APK. */
-    suspend fun legacy(body: String, url: String): ExtensionStore {
+    suspend fun legacy(
+        body: String,
+        url: String,
+        fetchStore: suspend (String) -> Result<ExtensionStore>,
+    ): ExtensionStore {
         val base = repositoryBase(url)
         val metadata = rawRequest("$base/repo.json").use { response ->
             if (response.isSuccessful) {
@@ -74,6 +78,11 @@ class RepositoryIndexService(private val network: NetworkHelper, private val jso
             } else {
                 null
             }
+        }
+        // Match upstream: metadata can retire a legacy array (including placeholder catalogs).
+        // Return the redirect before parsing the array, which may intentionally be empty.
+        metadata?.indexV2?.let { index ->
+            return fetchStore(index).getOrThrow()
         }
         val provisional = metadata?.toExtensionStore("$base/${url.substringAfterLast('/')}") ?: ExtensionStore(
             "$base/${url.substringAfterLast('/')}",

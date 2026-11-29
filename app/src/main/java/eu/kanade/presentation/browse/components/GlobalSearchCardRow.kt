@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,12 +45,17 @@ fun GlobalSearchCardRow(
 }
 
 @Composable
-fun <T> GlobalSearchCardRow(items: List<T>, content: @Composable (T) -> Unit) {
+fun <T> GlobalSearchCardRow(
+    items: List<T>,
+    state: LazyListState = rememberLazyListState(),
+    content: @Composable (T) -> Unit,
+) {
     if (items.isEmpty()) {
         EmptyResultItem()
         return
     }
     LazyRow(
+        state = state,
         contentPadding = PaddingValues(MaterialTheme.padding.small),
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
     ) {

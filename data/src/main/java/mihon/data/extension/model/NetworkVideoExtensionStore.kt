@@ -47,7 +47,7 @@ data class NetworkVideoExtensionStore(
     data class Resources(
         @JsonNames("packageUrl", "jarUrl", "dexUrl", "zipUrl")
         @ProtoNumber(1) val apkUrl: String,
-        @ProtoNumber(2) val iconUrl: String,
+        @ProtoNumber(2) val iconUrl: String = "",
         @ProtoNumber(3) val sha256: String? = null,
         @ProtoNumber(4) val signingCertificate: String? = null,
         @ProtoNumber(5) val packageSignature: String? = null,
@@ -101,11 +101,14 @@ data class NetworkVideoExtensionStore(
 fun ExtensionList.toAvailableExtensions(store: ExtensionStore): List<TachiyomiExtension.Available> {
     return extensions.filterNot { it.isTorrent }.map { extension ->
         val lang = extension.sources.map { it.language }.toSet()
+        val cleanPkgName = extension.packageName.replace(Regex("-\\d+$"), "")
         TachiyomiExtension.Available(
             name = extension.name,
-            pkgName = extension.packageName,
+            pkgName = cleanPkgName,
             apkUrl = extension.resources.apkUrl,
-            iconUrl = extension.resources.iconUrl,
+            iconUrl = extension.resources.iconUrl.ifBlank {
+                "${mihon.data.extension.service.repositoryBase(store.indexUrl)}/icon/${extension.packageName}.png"
+            },
             libVersion = extension.extensionLib.toDouble(),
             versionCode = extension.versionCode,
             versionName = extension.versionName,

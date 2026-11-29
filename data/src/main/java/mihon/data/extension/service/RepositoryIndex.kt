@@ -1,12 +1,18 @@
 package mihon.data.extension.service
 
 import eu.kanade.tachiyomi.extension.model.Extension
+import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
+import mihon.data.extension.model.NetworkExtensionStore
 import mihon.data.extension.model.NetworkLegacyExtension
+import mihon.data.extension.model.NetworkVideoExtensionStore
 import mihon.domain.extension.model.ExtensionStore
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.BufferedSource
@@ -15,6 +21,90 @@ class RepositoryContentMismatch(val video: Boolean, val url: String) : IllegalAr
 
 enum class RepositoryProblem { NETWORK, NOT_FOUND, NOT_JSON, EMPTY, FORMAT, DUPLICATE }
 class RepositoryException(val problem: RepositoryProblem) : IllegalArgumentException(problem.name)
+
+/** Diagnose the other upstream wire format without accepting it as this media type. */
+inline fun <reified T> readRepositoryProto(
+    source: BufferedSource,
+    protoBuf: ProtoBuf,
+    video: Boolean,
+    url: String,
+    listOnly: Boolean = false,
+): T {
+    val bytes = source.readByteArray()
+    val decoded = try {
+        protoBuf.decodeFromByteArray<T>(bytes)
+    } catch (original: IllegalArgumentException) {
+        val other = runCatching {
+            if (video) {
+                if (listOnly) {
+                    protoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(bytes)
+                } else {
+                    protoBuf.decodeFromByteArray<NetworkExtensionStore>(bytes)
+                }
+            } else {
+                if (listOnly) {
+                    protoBuf.decodeFromByteArray<NetworkVideoExtensionStore.ExtensionList>(bytes)
+                } else {
+                    protoBuf.decodeFromByteArray<NetworkVideoExtensionStore>(bytes)
+                }
+            }
+        }.getOrNull()
+        rejectWrongRepositoryContent(other, video, url)
+        throw original
+    }
+    rejectWrongRepositoryContent(decoded, video, url)
+    return decoded
+}
+
+fun rejectWrongRepositoryContent(value: Any?, video: Boolean, url: String) {
+    val packages = when (value) {
+        is NetworkExtensionStore -> value.extensionList?.extensions?.map { it.packageName }
+        is NetworkExtensionStore.ExtensionList -> value.extensions.map { it.packageName }
+        is NetworkVideoExtensionStore -> value.extensionList?.extensions?.map { it.packageName }
+        is NetworkVideoExtensionStore.ExtensionList -> value.extensions.map { it.packageName }
+        else -> null
+    }.orEmpty()
+    val expected = if (video) "eu.kanade.tachiyomi.animeextension." else "eu.kanade.tachiyomi.extension."
+    val opposite = if (video) "eu.kanade.tachiyomi.extension." else "eu.kanade.tachiyomi.animeextension."
+    if (packages.none { it.startsWith(expected) } && packages.any { it.startsWith(opposite) }) {
+        throw RepositoryContentMismatch(!video, url)
+    }
+}
+
+/** Keep valid modern entries when an unrelated publisher entry is malformed. Wire models stay upstream-compatible. */
+inline fun <reified T> readRepositoryJson(source: BufferedSource, json: Json, video: Boolean): T {
+    val root = json.parseToJsonElement(source.readUtf8()).jsonObject
+    val list = root["extensionList"]?.jsonObject ?: root
+    val entries = list["extensions"] as? JsonArray ?: return json.decodeFromJsonElement(root)
+    // JsonNames aliases can overwrite a canonical field when both are supplied.
+    // Modern catalogs legitimately offer a companion JAR beside the installable APK.
+    val aliases = setOf("packageUrl", "jarUrl", "dexUrl", "zipUrl")
+    val normalized = entries.map { element ->
+        val entry = element as? JsonObject ?: return@map element
+        val resources = entry["resources"] as? JsonObject ?: return@map entry
+        if ("apkUrl" !in resources) return@map entry
+        JsonObject(entry + ("resources" to JsonObject(resources.filterKeys { it !in aliases })))
+    }
+    val valid = normalized.filterIndexed { ordinal, entry ->
+        try {
+            val library = if (video) {
+                json.decodeFromJsonElement<mihon.data.extension.model.NetworkVideoExtensionStore.Extension>(entry)
+                    .extensionLib
+            } else {
+                json.decodeFromJsonElement<mihon.data.extension.model.NetworkExtensionStore.Extension>(entry)
+                    .extensionLib
+            }
+            require(library.toDoubleOrNull()?.let { it.isFinite() && it > 0 } == true)
+            true
+        } catch (_: IllegalArgumentException) {
+            logcat(priority = LogPriority.WARN, tag = "MiyomiExt") { "Skipping malformed repository entry $ordinal" }
+            false
+        }
+    }
+    val updatedList = JsonObject(list + ("extensions" to JsonArray(valid)))
+    val updatedRoot = if ("extensionList" in root) JsonObject(root + ("extensionList" to updatedList)) else updatedList
+    return json.decodeFromJsonElement(updatedRoot)
+}
 
 /** A protobuf index starts with tag 0x0a, which is also a JSON newline: never trim binary input. */
 fun repositoryFormat(source: BufferedSource, json: Json): Byte {

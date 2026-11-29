@@ -265,6 +265,7 @@ fun VideosHomeScreen(onOpenLibrary: () -> Unit) {
                                         stringResource(R.string.video_library_title),
                                         library,
                                         seeAll = onOpenLibrary,
+                                        showLibraryMarks = false,
                                     ) {
                                         open(it, false)
                                     }

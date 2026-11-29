@@ -2,6 +2,8 @@ package eu.kanade.presentation.browse
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
@@ -70,36 +72,51 @@ internal fun GlobalSearchContent(
     onLongClickItem: (Manga) -> Unit,
     fromSourceId: Long? = null,
 ) {
-    LazyColumn(
+    SharedGlobalSearchResults(
+        items = items.toList(),
         contentPadding = contentPadding,
-    ) {
-        items.forEach { (source, result) ->
-            item(key = source.id) {
+        sourceKey = { it.first.id },
+        sourceTitle = { (source, _) ->
+            fromSourceId?.let { "? ${source.name}".takeIf { source.id == fromSourceId } }
+                ?: source.name
+        },
+        sourceSubtitle = { LocaleHelper.getLocalizedDisplayName(it.first.lang) },
+        onClickSource = { onClickSource(it.first) },
+    ) { (_, result) ->
+        when (result) {
+            SearchItemResult.Loading -> GlobalSearchLoadingResultItem()
+            is SearchItemResult.Success -> GlobalSearchCardRow(
+                titles = result.result,
+                getManga = getManga,
+                onClick = onClickItem,
+                onLongClick = onLongClickItem,
+            )
+            is SearchItemResult.Error -> GlobalSearchErrorResultItem(message = result.throwable.message)
+        }
+    }
+}
+
+/** Comics and Videos share source-section sizing, spacing, keys and navigation affordances. */
+@Composable
+fun <T> SharedGlobalSearchResults(
+    items: List<T>,
+    contentPadding: PaddingValues,
+    sourceKey: (T) -> Long,
+    sourceTitle: (T) -> String,
+    sourceSubtitle: (T) -> String,
+    onClickSource: (T) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    content: @Composable (T) -> Unit,
+) {
+    LazyColumn(contentPadding = contentPadding, state = listState) {
+        items.forEach { source ->
+            item(key = sourceKey(source)) {
                 GlobalSearchResultItem(
-                    title = fromSourceId?.let {
-                        "▶ ${source.name}".takeIf { source.id == fromSourceId }
-                    } ?: source.name,
-                    subtitle = LocaleHelper.getLocalizedDisplayName(source.lang),
+                    title = sourceTitle(source),
+                    subtitle = sourceSubtitle(source),
                     onClick = { onClickSource(source) },
                     modifier = Modifier.animateItem(),
-                ) {
-                    when (result) {
-                        SearchItemResult.Loading -> {
-                            GlobalSearchLoadingResultItem()
-                        }
-                        is SearchItemResult.Success -> {
-                            GlobalSearchCardRow(
-                                titles = result.result,
-                                getManga = getManga,
-                                onClick = onClickItem,
-                                onLongClick = onLongClickItem,
-                            )
-                        }
-                        is SearchItemResult.Error -> {
-                            GlobalSearchErrorResultItem(message = result.throwable.message)
-                        }
-                    }
-                }
+                ) { content(source) }
             }
         }
     }

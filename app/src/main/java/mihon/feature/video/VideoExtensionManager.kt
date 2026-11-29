@@ -295,6 +295,8 @@ class VideoExtensionManager(
             try {
                 ExtensionDiagnostics.debug {
                     "Start: name=${extension.name} pkg=${extension.pkgName} version=${extension.versionCode} " +
+                        "format=${ExtensionDiagnostics.url(extension.store.indexUrl).substringAfterLast('/')} " +
+                        "kind=videos " +
                         "url=${ExtensionDiagnostics.url(extension.apkUrl)} path=private"
                 }
                 // A failed/oversized transfer never replaces the working extension.
@@ -539,24 +541,13 @@ class VideoExtensionManager(
                 throw e
             } catch (e: Throwable) {
                 loadedApks.remove(pkg.packageName)
-                ExtensionDiagnostics.debug {
-                    "Load failed: pkg=${pkg.packageName} cause=${generateSequence(e) {
-                        it.cause
-                    }.last().javaClass.simpleName}"
-                }
+                val failure = ExtensionDiagnostics.loadFailure(pkg.packageName, e)
                 InstalledVideoExtension(
                     pkg.packageName,
                     name,
                     PackageInfoCompat.getLongVersionCode(pkg),
                     emptyList(),
-                    if (e is VideoExtensionLoadFailure) {
-                        e.message
-                    } else {
-                        context.getString(
-                            R.string.extension_load_classes,
-                            generateSequence(e) { it.cause }.last().javaClass.simpleName,
-                        )
-                    },
+                    failure,
                     isPrivate,
                     libVersion = libVersion(pkg) ?: 0.0,
                     versionName = pkg.versionName.orEmpty(),
@@ -639,19 +630,14 @@ class VideoExtensionManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                ExtensionDiagnostics.debug { "Compiled load failed: cause=${e.javaClass.simpleName}" }
+                val failure = ExtensionDiagnostics.loadFailure(metadata?.pkg ?: "<compiled>", e)
                 metadata?.let {
                     InstalledVideoExtension(
                         it.pkg,
                         it.name,
                         it.versionCode,
                         emptyList(),
-                        context.getString(
-                            R.string.extension_load_classes,
-                            generateSequence(e) {
-                                it.cause
-                            }.last().javaClass.simpleName,
-                        ),
+                        failure,
                         true,
                         it.libVersion,
                         versionName = it.versionName,

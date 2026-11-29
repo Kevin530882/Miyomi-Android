@@ -37,8 +37,8 @@ android {
     defaultConfig {
         applicationId = "app.miyomi"
 
-        versionCode = 52
-        versionName = "0.21.3-miyomi.13"
+        versionCode = 53
+        versionName = "0.21.3-miyomi.14"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")

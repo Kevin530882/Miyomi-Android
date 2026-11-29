@@ -124,6 +124,7 @@ interface AppGraph : ViewModelGraph {
     val videoStreams: mihon.feature.video.VideoStreams
 
     val videoDownloads: mihon.feature.video.VideoDownloads
+    val videoPlayerSession: mihon.feature.video.VideoPlayerSession
     val videoPlayback: mihon.feature.video.VideoPlayback
     val videoHome: mihon.feature.video.VideoHomeRepository
 

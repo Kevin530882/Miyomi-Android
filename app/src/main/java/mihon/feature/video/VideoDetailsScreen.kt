@@ -372,7 +372,7 @@ data class VideoDetailsScreen(val titleId: Long, val episodeId: Long? = null) : 
                                 val sourceName = source?.name ?: current.sourceId.toString()
                                 val search: (
                                     String,
-                                ) -> Unit = { navigator.push(VideoSourceScreen(current.sourceId, initialQuery = it)) }
+                                ) -> Unit = { navigator.push(VideoGlobalSearchScreen(initialQuery = it)) }
                                 MangaInfoBox(
                                     isTabletUi = false,
                                     appBarPadding = padding.calculateTopPadding(),
@@ -380,7 +380,13 @@ data class VideoDetailsScreen(val titleId: Long, val episodeId: Long? = null) : 
                                     source = StubSource(current.sourceId, source?.lang.orEmpty(), sourceName),
                                     isStubSource = source == null,
                                     onCoverClick = { cover = true },
-                                    doSearch = { text, _ -> search(text) },
+                                    doSearch = { text, global ->
+                                        if (global) {
+                                            search(text)
+                                        } else {
+                                            navigator.push(VideoSourceScreen(current.sourceId, initialQuery = text))
+                                        }
+                                    },
                                     artwork = { modifier ->
                                         VideoArtwork(
                                             current,

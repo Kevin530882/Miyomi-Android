@@ -81,13 +81,18 @@ internal fun VideoHomePoster(
     modifier: Modifier = Modifier,
     episode: VideoEpisode? = null,
     showEpisodeNumber: Boolean = true,
+    showLibraryMark: Boolean = episode == null,
     open: () -> Unit,
 ) {
     Box(
         modifier.aspectRatio(VIDEO_HOME_POSTER_RATIO).clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = open),
     ) {
-        VideoArtwork(title, modifier = Modifier.fillMaxSize(), showLoading = true)
+        if (showLibraryMark) {
+            VideoSourceArtwork(title, modifier = Modifier.fillMaxSize(), showLoading = true)
+        } else {
+            VideoArtwork(title, modifier = Modifier.fillMaxSize(), showLoading = true)
+        }
         Box(
             Modifier.fillMaxWidth().align(
                 Alignment.BottomCenter,
@@ -95,7 +100,10 @@ internal fun VideoHomePoster(
                 100.dp,
             ).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f)))),
         )
-        Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.align(if (showLibraryMark) Alignment.TopEnd else Alignment.TopStart).padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             videoHomeBadges(title).take(2).forEach { badge ->
                 Surface(shape = RoundedCornerShape(3.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text(
@@ -147,6 +155,7 @@ internal fun VideoRail(
     label: String,
     titles: List<VideoTitle>,
     seeAll: (() -> Unit)? = null,
+    showLibraryMarks: Boolean = true,
     open: (VideoTitle) -> Unit,
 ) {
     if (titles.isEmpty()) return
@@ -157,7 +166,11 @@ internal fun VideoRail(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(titles.take(20), key = { "${it.sourceId}:${it.url}" }) { title ->
-                VideoHomePoster(title, Modifier.width(VideoHomePosterWidth)) { open(title) }
+                VideoHomePoster(
+                    title,
+                    Modifier.width(VideoHomePosterWidth),
+                    showLibraryMark = showLibraryMarks,
+                ) { open(title) }
             }
         }
     }

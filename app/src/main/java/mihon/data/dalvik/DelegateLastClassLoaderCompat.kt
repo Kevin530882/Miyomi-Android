@@ -1,11 +1,20 @@
 package mihon.data.dalvik
 
-import android.os.Build
-import dalvik.system.DelegateLastClassLoader
 import dalvik.system.PathClassLoader
 import java.net.URL
 import java.util.Collections
 import java.util.Enumeration
+
+private val PARENT_FIRST_PREFIXES = listOf(
+    "kotlin.",
+    "kotlinx.",
+    "eu.kanade.tachiyomi.source.",
+    "eu.kanade.tachiyomi.animesource.",
+    "eu.kanade.tachiyomi.network.",
+    "okhttp3.",
+    "okio.",
+    "rx.",
+)
 
 @Suppress("FunctionName")
 fun DelegateLastClassLoaderCompat(
@@ -13,19 +22,9 @@ fun DelegateLastClassLoaderCompat(
     librarySearchPath: String?,
     parent: ClassLoader,
 ): ClassLoader {
-    // ART recognizes the built-in loader and maps app images compiled for this app's class loader chain, and before
-    // Android 17 a damaged one crashes every launch until the app is updated. ART doesn't recognize the backport.
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-        DelegateLastClassLoader(dexPath, librarySearchPath, parent)
-    } else {
-        DelegateLastPathClassLoader(dexPath, librarySearchPath, parent)
-    }
+    return DelegateLastPathClassLoader(dexPath, librarySearchPath, parent)
 }
 
-/**
- * A [PathClassLoader] that looks up classes like [DelegateLastClassLoader]: the boot class loader first, then its own
- * dex path, then the parent.
- */
 private class DelegateLastPathClassLoader(
     dexPath: String,
     librarySearchPath: String?,
@@ -40,6 +39,12 @@ private class DelegateLastPathClassLoader(
         if (bootClassLoader != null) {
             try {
                 return bootClassLoader.loadClass(name)
+            } catch (_: ClassNotFoundException) {}
+        }
+
+        if (name != null && PARENT_FIRST_PREFIXES.any { name.startsWith(it) }) {
+            try {
+                return parent.loadClass(name)
             } catch (_: ClassNotFoundException) {}
         }
 

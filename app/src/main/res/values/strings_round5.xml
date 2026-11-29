@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="extension_package_values">Downloaded APK package mismatch: expected %1$s; actual %2$s</string>
+    <string name="extension_signature_values">APK signature mismatch: expected %1$s; actual %2$s</string>
+    <string name="video_player_floating">Floating window</string>
+    <string name="video_player_pip_disabled">Allow picture-in-picture in system settings to use the floating window.</string>
+    <string name="video_player_open_settings">Open settings</string>
+    <string name="video_player_play">Play</string>
+    <string name="video_player_pause">Pause</string>
+    <string name="video_player_zoom_fill">Zoomed to fill</string>
+    <string name="video_player_zoom_original">Original</string>
+    <string name="extension_copy_failure">Copy</string>
+    <string name="video_player_pip_failed">Could not open floating window: %1$s</string>
+    <string name="video_player_pip_unsupported">Picture-in-picture is unavailable on this device.</string>
+    <string name="video_player_pip_not_resumed">The player must be in the foreground.</string>
+    <string name="video_player_pip_rejected">Android rejected the picture-in-picture request.</string>
+</resources>

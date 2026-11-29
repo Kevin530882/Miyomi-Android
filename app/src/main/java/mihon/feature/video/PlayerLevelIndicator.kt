@@ -30,12 +30,11 @@ internal class PlayerLevelIndicator(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // Draw in density-independent coordinates so the pill has the same proportions on every device.
+        // Keep the existing dimensions without a background container.
         canvas.save()
         canvas.scale(width / 64f, height / 190f)
         paint.style = Paint.Style.FILL
-        paint.color = 0xCC202124.toInt()
-        canvas.drawRoundRect(0f, 0f, 64f, 190f, 32f, 32f, paint)
+        paint.setShadowLayer(1.5f, 0f, 0.5f, Color.BLACK)
         paint.color = Color.WHITE
         paint.strokeWidth = 2f
         paint.strokeCap = Paint.Cap.ROUND

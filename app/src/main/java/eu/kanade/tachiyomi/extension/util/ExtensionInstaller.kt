@@ -93,6 +93,8 @@ class ExtensionInstaller(
                 val request = Request.Builder().url(extensionResourceUrl(extension.apkUrl)).build()
                 ExtensionDiagnostics.debug {
                     "Start: name=${extension.name} pkg=${extension.pkgName} version=${extension.versionCode} " +
+                        "format=${ExtensionDiagnostics.url(extension.store.indexUrl).substringAfterLast('/')} " +
+                        "kind=comics " +
                         "url=${ExtensionDiagnostics.url(extension.apkUrl)} path=" +
                         (
                             if (isUpdateForPrivatelyInstalled ||
@@ -154,13 +156,21 @@ class ExtensionInstaller(
                     step.value = InstallStep.Installed
                     return@launch
                 }
-                if (packageInfo?.packageName != extension.pkgName) {
-                    ExtensionDiagnostics.failure(extension.pkgName, packageInfo?.packageName)
+                val expectedPkgName = extension.pkgName.replace(Regex("-\\d+$"), "")
+                if (packageInfo?.packageName != expectedPkgName) {
+                    ExtensionDiagnostics.failure(expectedPkgName, packageInfo?.packageName)
                 }
                 verifyExtensionApkIdentity(
-                    extension.pkgName,
+                    expectedPkgName,
                     packageInfo?.packageName,
                     packageInfo?.let(ExtensionLoader::isPackageAnExtension) == true,
+                    {
+                        context.getString(
+                            eu.kanade.tachiyomi.R.string.extension_package_values,
+                            expectedPkgName,
+                            packageInfo?.packageName.orEmpty(),
+                        )
+                    },
                 )
                 checkNotNull(packageInfo)
                 validateCompiledReplacement(
@@ -170,8 +180,15 @@ class ExtensionInstaller(
                     PackageInfoCompat.getLongVersionCode(packageInfo),
                     ExtensionLoader.getSignatures(packageInfo).orEmpty(),
                 )
-                check(extension.store.signingKey in ExtensionLoader.getSignatures(packageInfo).orEmpty()) {
-                    "Extension isn't signed with the key of ${extension.store.name}"
+                val signatures = ExtensionLoader.getSignatures(packageInfo).orEmpty()
+                val signatureMatches = signatures.any { it.equals(extension.store.signingKey, ignoreCase = true) }
+                ExtensionDiagnostics.debug { "Signature: pkg=${extension.pkgName} matches=$signatureMatches" }
+                check(signatureMatches) {
+                    context.getString(
+                        eu.kanade.tachiyomi.R.string.extension_signature_values,
+                        extension.store.signingKey,
+                        signatures.joinToString(),
+                    )
                 }
 
                 ensureActive()

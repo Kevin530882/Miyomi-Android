@@ -33,12 +33,13 @@ data class NetworkLegacyExtension(
     )
 
     fun toAvailableExtension(store: ExtensionStore, storeBaseUrl: String): Extension.Available {
+        val cleanPkg = pkg.replace(Regex("-\\d+$"), "")
         return Extension.Available(
             name = name.removePrefix("Tachiyomi: ").removePrefix("Aniyomi: "),
-            pkgName = pkg,
+            pkgName = cleanPkg,
             apkUrl = "$storeBaseUrl/apk/$apk",
-            iconUrl = icon ?: "$storeBaseUrl/icon/$pkg.png",
-            libVersion = version.substringBeforeLast('.').toDouble(),
+            iconUrl = icon ?: "$storeBaseUrl/icon/$cleanPkg.png",
+            libVersion = version.substringBeforeLast('.').toDoubleOrNull() ?: 1.0,
             versionCode = code,
             versionName = version,
             lang = lang,

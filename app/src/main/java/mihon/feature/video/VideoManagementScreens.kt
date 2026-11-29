@@ -237,6 +237,18 @@ data class VideoExtensionDetailsScreen(val pkg: String) : Screen() {
                             Column(Modifier.padding(16.dp)) {
                                 Text(message, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
                                 TextButton(onClick = {
+                                    val clipboard = context.getSystemService(
+                                        android.content.Context.CLIPBOARD_SERVICE,
+                                    ) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", message))
+                                }) {
+                                    Text(
+                                        androidx.compose.ui.res.stringResource(
+                                            eu.kanade.tachiyomi.R.string.extension_copy_failure,
+                                        ),
+                                    )
+                                }
+                                TextButton(onClick = {
                                     scope.launchUiAction(context) { manager.reloadExtension(pkg) }
                                 }) {
                                     Text(tachiyomi.presentation.core.i18n.stringResource(MR.strings.action_retry))
@@ -335,63 +347,10 @@ data class VideoGlobalSearchScreen(
         val graph = context.appGraph
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
-        val installed by graph.videoExtensions.installed.collectAsStateWithLifecycle()
-        var query by rememberSaveable { mutableStateOf<String?>(initialQuery) }
-        var results by remember { mutableStateOf(emptyMap<Long, List<VideoTitle>>()) }
-        var sourceNames by remember { mutableStateOf(emptyMap<Long, String>()) }
-        var loading by remember { mutableStateOf(false) }
-        var onlyResults by rememberSaveable { mutableStateOf(false) }
-        var searchErrors by remember { mutableStateOf(emptyMap<Long, String>()) }
+        val session = dev.zacsweers.metrox.viewmodel.metroViewModel<VideoGlobalSearchViewModel>()
         var candidate by remember { mutableStateOf<VideoTitle?>(null) }
-        LaunchedEffect(query) {
-            results = emptyMap()
-            searchErrors = emptyMap()
-            sourceNames = emptyMap()
-            loading = false
-            if (query.isNullOrBlank()) return@LaunchedEffect
-            delay(400)
-            loading = true
-            try {
-                graph.videoExtensions.loadInstalled()
-                val original = migrateTitleId?.let { graph.videoStore.title(it) }
-                val sources = graph.videoExtensions.installed.value.filter { it.error == null }.flatMap { it.sources }
-                    .distinctBy { it.id }.filter {
-                        it.id != original?.sourceId &&
-                            (
-                                selectedSourceIds?.contains(
-                                    it.id,
-                                ) ?: (it.id !in graph.videoExtensions.hiddenSources.value)
-                                )
-                    }.sortedBy { selectedSourceIds?.indexOf(it.id) ?: 0 }
-                sourceNames = sources.associate { it.id to it.name }
-                val semaphore = Semaphore(4)
-                sources.forEach { source ->
-                    launch {
-                        semaphore.withPermit {
-                            try {
-                                val titles = kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                                    searchVideoSource(source, query.orEmpty().trim())
-                                } ?: error("Search timed out. Try the source directly.")
-                                results = results + (source.id to titles)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Throwable) {
-                                if (e is VirtualMachineError || e is ThreadDeath) throw e
-                                searchErrors = searchErrors + (source.id to (e.message ?: "Search failed"))
-                                context.toast("${source.name}: ${e.message.orEmpty().take(100)}")
-                                results = results + (source.id to emptyList())
-                            }
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                context.toast(e.message)
-            } finally {
-                loading = false
-            }
-        }
+        LaunchedEffect(Unit) { session.initialize(this@VideoGlobalSearchScreen) }
+        androidx.compose.runtime.DisposableEffect(session) { onDispose { session.cancel() } }
         fun choose(title: VideoTitle) {
             if (migrateTitleId != null) {
                 candidate = title
@@ -403,88 +362,72 @@ data class VideoGlobalSearchScreen(
             }
         }
         Scaffold(topBar = { scrollBehavior ->
-            if (migrateTitleId != null) {
-                GlobalSearchToolbar(
-                    searchQuery = query, progress = results.size, total = sourceNames.size,
-                    navigateUp = navigator::pop, onChangeSearchQuery = { query = it }, onSearch = { query = it },
-                    hideSourceFilter = true,
-                    sourceFilter = SourceFilter.All,
-                    onChangeSearchFilter = {}, onlyShowHasResults = onlyResults,
-                    onToggleResults = { onlyResults = !onlyResults }, scrollBehavior = scrollBehavior,
-                )
-            } else {
-                SearchToolbar(
-                    searchQuery = query,
-                    onChangeSearchQuery = { query = it },
-                    titleContent = { AppBarTitle("Global video search") },
-                    navigateUp = navigator::pop,
-                )
-            }
+            GlobalSearchToolbar(
+                searchQuery = session.query, progress = session.results.size, total = session.sources.size,
+                navigateUp = navigator::pop, onChangeSearchQuery = { session.query = it },
+                onSearch = {
+                    session.query = it
+                    session.search()
+                },
+                hideSourceFilter = migrateTitleId != null, sourceFilter = session.filter,
+                onChangeSearchFilter = session::selectFilter, onlyShowHasResults = session.onlyResults,
+                onToggleResults = session::toggleResults, scrollBehavior = scrollBehavior,
+            )
         }) { padding ->
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-                sourceNames.filter { (id, _) ->
-                    !onlyResults || !results[id].isNullOrEmpty()
-                }.forEach { (source, name) ->
-                    item(key = "source:$source") {
-                        if (migrateTitleId != null) {
-                            val lang = installed.flatMap { it.sources }.firstOrNull {
-                                it.id ==
-                                    source
-                            }?.lang.orEmpty()
-                            GlobalSearchResultItem(name, LocaleHelper.getLocalizedDisplayName(lang), {
-                                navigator.push(
-                                    VideoMigrationSourceSearchScreen(
-                                        source,
-                                        query.orEmpty(),
-                                        migrateTitleId,
-                                        remainingTitleIds,
-                                        selectedSourceIds,
-                                    ),
-                                )
-                            }) {
-                                when {
-                                    source in searchErrors -> GlobalSearchErrorResultItem(searchErrors[source])
-                                    source !in results -> GlobalSearchLoadingResultItem()
-                                    else -> GlobalSearchCardRow(items = results[source].orEmpty()) { title ->
-                                        Box(Modifier.width(96.dp)) {
-                                            MangaComfortableGridItem(
-                                                coverData = MangaCover(
-                                                    title.id,
-                                                    title.sourceId,
-                                                    title.favorite,
-                                                    title.cover,
-                                                    null,
-                                                ),
-                                                title = title.title,
-                                                titleMaxLines = 3,
-                                                onClick = {
-                                                    choose(title)
-                                                },
-                                                onLongClick = { choose(title) },
-                                                coverContent = {
-                                                    VideoArtwork(
-                                                        title,
-                                                        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Text("$name: ${results[source]?.size ?: "Searching"}", Modifier.padding(16.dp))
-                        }
+            eu.kanade.presentation.browse.SharedGlobalSearchResults(
+                items = session.sortedSources.filter {
+                    !session.onlyResults || !session.results[it.id].isNullOrEmpty()
+                },
+                contentPadding = padding,
+                sourceKey = { it.id },
+                sourceTitle = { it.name },
+                sourceSubtitle = { LocaleHelper.getLocalizedDisplayName(it.lang) },
+                listState = session.listState,
+                onClickSource = { source ->
+                    if (migrateTitleId != null) {
+                        navigator.push(
+                            VideoMigrationSourceSearchScreen(
+                                source.id,
+                                session.query.orEmpty(),
+                                migrateTitleId,
+                                remainingTitleIds,
+                                selectedSourceIds,
+                            ),
+                        )
+                    } else {
+                        navigator.push(
+                            VideoSourceScreen(
+                                source.id,
+                                startWithSearch = true,
+                                initialQuery = session.query.orEmpty(),
+                            ),
+                        )
                     }
-                    if (migrateTitleId ==
-                        null
-                    ) {
-                        items(results[source].orEmpty(), key = { "$source:${it.url}" }) { title ->
-                            VideoTitleRow(title) { choose(title) }
+                },
+            ) { source ->
+                when {
+                    source.id in session.errors -> GlobalSearchErrorResultItem(session.errors[source.id])
+                    source.id !in session.results -> GlobalSearchLoadingResultItem()
+                    else -> GlobalSearchCardRow(
+                        items = session.results[source.id].orEmpty(),
+                        state = session.rowStates.getOrPut(source.id) {
+                            androidx.compose.foundation.lazy.LazyListState()
+                        },
+                    ) { title ->
+                        Box(Modifier.width(96.dp)) {
+                            MangaComfortableGridItem(
+                                coverData = MangaCover(title.id, title.sourceId, title.favorite, title.cover, null),
+                                title = title.title,
+                                titleMaxLines = 3,
+                                onClick = { choose(title) },
+                                onLongClick = { choose(title) },
+                                coverContent = {
+                                    VideoSourceArtwork(title, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+                                },
+                            )
                         }
                     }
                 }
-                if (sourceNames.isEmpty() && loading) item { CircularProgressIndicator(Modifier.padding(16.dp)) }
             }
         }
         if (migrateTitleId !=
@@ -613,7 +556,7 @@ internal fun VideoMigrationDialogs(
     }
 }
 
-private suspend fun searchVideoSource(
+internal suspend fun searchVideoSource(
     source: AnimeSource,
     query: String,
 ) = withContext(Dispatchers.IO) {

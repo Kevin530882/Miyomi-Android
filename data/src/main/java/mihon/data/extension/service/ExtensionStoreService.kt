@@ -9,7 +9,6 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.okio.decodeFromBufferedSource
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -45,15 +44,20 @@ class ExtensionStoreService(
                 ) {
                     // "[..."
                     0x5B.toByte() -> {
-                        return Result.success(indexes.legacy(source.readUtf8(), updatedIndexUrl))
+                        return Result.success(indexes.legacy(source.readUtf8(), updatedIndexUrl, ::fetchStore))
                     }
                     // "{..."
                     0x7B.toByte() -> try {
                         json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(source.peek())
                     } catch (_: IllegalArgumentException) {
-                        json.decodeFromBufferedSource<NetworkExtensionStore>(source)
+                        readRepositoryJson<NetworkExtensionStore>(source, json, video = false)
                     }
-                    else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
+                    else -> readRepositoryProto<NetworkExtensionStore>(
+                        source,
+                        protoBuf,
+                        video = false,
+                        url = updatedIndexUrl,
+                    )
                 }
 
                 if (networkStore is NetworkLegacyExtensionRepo && networkStore.indexV2 != null) {
@@ -84,9 +88,17 @@ class ExtensionStoreService(
                         repositoryFormat(source, json)
                     ) {
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore.ExtensionList>(source)
-                        else -> protoBuf.decodeFromByteArray<NetworkExtensionStore.ExtensionList>(
-                            source.readByteArray(),
+                        0x7B.toByte() -> readRepositoryJson<NetworkExtensionStore.ExtensionList>(
+                            source,
+                            json,
+                            video = false,
+                        )
+                        else -> readRepositoryProto<NetworkExtensionStore.ExtensionList>(
+                            source,
+                            protoBuf,
+                            video = false,
+                            url = store.indexUrl,
+                            listOnly = true,
                         )
                     }
                         .toAvailableExtensions(store)
@@ -98,8 +110,13 @@ class ExtensionStoreService(
                         repositoryFormat(source, json)
                     ) {
                         // "{..."
-                        0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
-                        else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
+                        0x7B.toByte() -> readRepositoryJson<NetworkExtensionStore>(source, json, video = false)
+                        else -> readRepositoryProto<NetworkExtensionStore>(
+                            source,
+                            protoBuf,
+                            video = false,
+                            url = store.indexUrl,
+                        )
                     }
                         .extensionList!!
                         .toAvailableExtensions(store)

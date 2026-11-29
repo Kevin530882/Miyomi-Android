@@ -23,6 +23,19 @@ internal object ExtensionDiagnostics {
         Log.w(TAG, "Install failed: pkg=$pkg cause=${error.javaClass.simpleName}")
     }
 
+    /** Preserve exception types and stack frames while removing source-controlled private values. */
+    fun loadFailure(pkg: String, error: Throwable): String {
+        val cause = generateSequence(error) { it.cause }.last()
+        fun redact(value: String) = value
+            .replace(Regex("https?://[^\\s]+"), "<URL>")
+            .replace(Regex("[\\w.%+-]+@[\\w.-]+\\.[A-Za-z]{2,}"), "<email>")
+            .replace(Regex("(?i)(authorization|cookie|token|password)[=:][^\\r\\n]*"), "$1=<redacted>")
+            .replace(Regex("(?i)(?:[a-z]:\\\\|/storage/|/data/user/)[^\\r\\n]*"), "<path>")
+        Log.e(TAG, "Extension load failed: $pkg")
+        redact(error.stackTraceToString()).lineSequence().forEach { Log.e(TAG, it) }
+        return "${cause.javaClass.name}: ${redact(cause.message.orEmpty().lineSequence().firstOrNull().orEmpty())}"
+    }
+
     fun url(value: String): String = value.toHttpUrlOrNull()?.newBuilder()
         ?.username("")?.password("")?.query(null)?.fragment(null)?.build()?.toString() ?: "<invalid URL>"
 

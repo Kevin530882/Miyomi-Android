@@ -117,6 +117,8 @@
 
         <activity
             android:name="mihon.feature.video.VideoPlayerActivity"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
             android:exported="false"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
