@@ -20,7 +20,10 @@ import java.io.File
 
 /** The picker only stages bytes. Both media types retain their existing installer and trust checks. */
 @Composable
-fun rememberExtensionFilePicker(video: Boolean, onInstalled: () -> Unit): () -> Unit {
+fun rememberExtensionFilePicker(
+    video: Boolean,
+    onInstalled: () -> Unit,
+): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

@@ -26,8 +26,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -99,6 +101,8 @@ data class InstalledVideoExtension(
     val versionName: String = "",
     val contentWarning: ContentWarning = ContentWarning.SAFE,
     val signatures: List<String> = emptyList(),
+    val isJavaScript: Boolean = false,
+    val sourceRepositoryUrl: String? = null,
 )
 
 data class VideoExtensionCatalogState(val loading: Boolean = false, val loaded: Boolean = false)
@@ -154,6 +158,18 @@ class VideoExtensionManager(
             }.toSet(),
         )
     val hiddenSources = _hiddenSources.asStateFlow()
+
+    init {
+        scope.launch {
+            jsPackages.repositories.collectLatest { repositories ->
+                val jsListings = mihon.feature.javascript.JsRepository
+                    .availableExtensions(repositories, "video")
+                    .filter { it.contentWarning in sourcePreferences.enabledContentWarnings.get() }
+                _available.value = _available.value.filterNot { it.isJavaScript } + jsListings
+            }
+        }
+    }
+
     internal val lastUsedSource = MutableStateFlow(prefs.getLong("last_used_source", -1L))
     internal fun recordSourceUsed(id: Long) {
         prefs.edit().putLong("last_used_source", id).apply()
@@ -216,7 +232,7 @@ class VideoExtensionManager(
         _catalogState.value = _catalogState.value.copy(loading = true)
         _errors.value = emptyList()
         try {
-            val failures = mutableListOf<String>()
+            val failures = jsPackages.refreshRepositories().toMutableList()
             val refreshed = repositories.value.map { repo ->
                 service.fetch(repo.indexUrl).fold(
                     onSuccess = { store ->
@@ -234,7 +250,7 @@ class VideoExtensionManager(
                 )
             }.distinctBy { it.indexUrl to it.signingKey }
             if (refreshed != repositories.value) saveRepositories(refreshed)
-            val listings = refreshed.flatMap { repo ->
+            val nativeListings = refreshed.flatMap { repo ->
                 service.getExtensions(repo.toStore()).fold(
                     onSuccess = { extensions -> extensions },
                     onFailure = {
@@ -243,6 +259,8 @@ class VideoExtensionManager(
                     },
                 )
             }.filter { it.contentWarning in sourcePreferences.enabledContentWarnings.get() }
+            val listings = (nativeListings + jsPackages.availableExtensions("video"))
+                .filter { it.contentWarning in sourcePreferences.enabledContentWarnings.get() }
             if (listings.isNotEmpty() || failures.isEmpty()) _available.value = listings
             _installed.value = withContext(Dispatchers.IO) { loadExtensions() }
             _errors.value = failures
@@ -280,6 +298,11 @@ class VideoExtensionManager(
 
     suspend fun install(extension: Extension.Available, localFile: File? = null) = lock.withLock {
         withContext(Dispatchers.IO) {
+            if (extension.isJavaScript) {
+                jsPackages.installRepositoryPackage(extension.store.indexUrl, extension.installPkgName, "video")
+                _installed.value = loadExtensions(forcePackage = extension.pkgName)
+                return@withContext
+            }
             require(
                 repositories.value.any {
                     it.signingKey == extension.store.signingKey.lowercase()
@@ -570,6 +593,13 @@ class VideoExtensionManager(
                 private = true,
                 libVersion = 14.0,
                 versionName = pkg.versionCode.toString(),
+                contentWarning = when (pkg.contentWarning.uppercase()) {
+                    "MIXED" -> ContentWarning.MIXED
+                    "NSFW" -> ContentWarning.NSFW
+                    else -> if (pkg.nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
+                },
+                isJavaScript = true,
+                sourceRepositoryUrl = pkg.repositoryUrl,
             )
         }
         return (apks + loadCompiled(forcePackage) + scripts).groupBy {
@@ -671,7 +701,12 @@ class VideoExtensionManager(
         listings: List<Extension.Available> = available.value,
     ): Extension.Available? =
         listings.filter {
-            it.pkgName == extension.pkg && it.isCompatible && it.store.signingKey in extension.signatures
+            it.pkgName == extension.pkg && it.isCompatible &&
+                if (extension.isJavaScript) {
+                    it.isJavaScript && it.store.indexUrl == extension.sourceRepositoryUrl
+                } else {
+                    !it.isJavaScript && it.store.signingKey in extension.signatures
+                }
         }
             .maxWithOrNull(
                 compareBy<Extension.Available> {

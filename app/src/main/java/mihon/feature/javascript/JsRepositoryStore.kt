@@ -6,7 +6,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class SavedJsRepository(val indexUrl: String, val entries: List<JsRepository.Entry>)
+internal data class SavedJsRepository(
+    val indexUrl: String,
+    val entries: List<JsRepository.Entry>,
+    val name: String? = null,
+)
 
 /** The catalogue survives navigation, restarts and extension uninstallation. */
 internal class JsRepositoryStore(
@@ -37,15 +41,16 @@ internal class JsRepositoryStore(
             }
         }
     } catch (_: Exception) {
-        loadError = "Saved JavaScript repositories could not be read. Add or refresh the repository to recover its catalogue."
+        loadError = "Saved JavaScript repositories could not be read. " +
+            "Add or refresh the repository to recover its catalogue."
         emptyList()
     }
 
     @Synchronized
-    fun save(url: String, entries: List<JsRepository.Entry>) {
+    fun save(url: String, entries: List<JsRepository.Entry>, name: String? = null) {
         val canonical = JsRepository.canonicalUrl(url)
         JsRepository.validateEntries(entries)
-        val next = state.value.filterNot { it.indexUrl == canonical } + SavedJsRepository(canonical, entries)
+        val next = state.value.filterNot { it.indexUrl == canonical } + SavedJsRepository(canonical, entries, name)
         persist(next)
     }
 

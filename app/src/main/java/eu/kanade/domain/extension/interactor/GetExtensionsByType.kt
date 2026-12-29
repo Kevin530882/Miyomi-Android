@@ -31,9 +31,16 @@ class GetExtensionsByType(
             val updates = (loadedUpdates + notLoadedUpdates).sortedWith(byName)
 
             val installedSignatures = (_loaded + _notLoaded).groupBy({ it.pkgName }, { it.signatures })
+            val installedByPackage = (_loaded + _notLoaded).associateBy { it.pkgName }
             val available = _available
                 .filter { extension ->
-                    installedSignatures[extension.pkgName].orEmpty().none { extension.store.signingKey in it } &&
+                    val installed = installedByPackage[extension.pkgName]
+                    when {
+                        extension.isJavaScript -> installed == null
+                        installed?.isJavaScript == true -> false
+                        else -> installedSignatures[extension.pkgName].orEmpty()
+                            .none { extension.store.signingKey in it }
+                    } &&
                         extension.contentWarning in enabledContentWarnings
                 }
                 .flatMap { ext ->

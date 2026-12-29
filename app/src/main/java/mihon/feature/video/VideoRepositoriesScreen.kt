@@ -36,6 +36,7 @@ data object VideoRepositoriesScreen : Screen() {
         val context = LocalContext.current
         val repositoryAddedMessage = stringResource(R.string.repo_added)
         val manager = context.appGraph.videoExtensions
+        val js = mihon.feature.javascript.rememberJsRepositoryUi("video")
         val repositories by manager.repositories.collectAsStateWithLifecycle()
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
@@ -74,6 +75,8 @@ data object VideoRepositoriesScreen : Screen() {
             onOpenDiscord = {},
             onClickDelete = { store -> deleting = repositories.firstOrNull { it.indexUrl == store.indexUrl } },
             onClickRefresh = { if (!busy) runAction { manager.refresh() } },
+            additionalContent = js.content,
+            hasAdditionalContent = js.hasContent,
             navigateUp = { navigator.pop() },
         )
         if (adding) {
@@ -86,11 +89,13 @@ data object VideoRepositoriesScreen : Screen() {
                 },
                 onCreate = { url ->
                     runAction {
-                        pending = manager.inspectRepository(url)
+                        if (!context.appGraph.jsPackages.trySaveRepository(url, "video")) {
+                            pending = manager.inspectRepository(url)
+                        }
                         adding = false
                     }
                 },
-                storeIndexUrls = repositories.map { it.indexUrl }.toSet(),
+                storeIndexUrls = (repositories.map { it.indexUrl } + js.repositories.map { it.indexUrl }).toSet(),
                 onBrowse = browseFile,
                 processing = busy,
                 errorMessage = error,
@@ -134,8 +139,10 @@ data object VideoRepositoriesScreen : Screen() {
             RepositoryContentDialog(video = false, onConfirm = {
                 wrongContent = null
                 runAction {
-                    context.appGraph.extensionStoreRepository.insert(url).getOrThrow()
-                    context.appGraph.extensionManager.findAvailableExtensions()
+                    if (!context.appGraph.jsPackages.trySaveRepository(url, "comic")) {
+                        context.appGraph.extensionStoreRepository.insert(url).getOrThrow()
+                        context.appGraph.extensionManager.findAvailableExtensions()
+                    }
                     adding = false
                 }
             }, onDismiss = { wrongContent = null })

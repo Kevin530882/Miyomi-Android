@@ -9,6 +9,7 @@ sealed interface Extension {
 
     val name: String
     val pkgName: String
+    val isJavaScript: Boolean get() = false
     val versionName: String
     val versionCode: Long
     val libVersion: Double?
@@ -20,6 +21,7 @@ sealed interface Extension {
      */
     sealed interface Installed : Extension {
         val isShared: Boolean
+        val sourceRepositoryUrl: String? get() = null
 
         /** SHA-256 digests of the certificates its apk is signed with. */
         val signatures: List<String>
@@ -34,7 +36,16 @@ sealed interface Extension {
          */
         fun findListing(available: Collection<Available>): Available? {
             return available
-                .filter { it.pkgName == pkgName && it.store.signingKey in signatures && it.isCompatible }
+                .filter {
+                    it.pkgName == pkgName &&
+                        it.isJavaScript == isJavaScript &&
+                        it.isCompatible &&
+                        if (isJavaScript) {
+                            it.store.indexUrl == sourceRepositoryUrl
+                        } else {
+                            it.store.signingKey in signatures
+                        }
+                }
                 .maxWithOrNull(
                     compareBy<Available> { it.store.indexUrl == store?.indexUrl }
                         .thenBy { it.versionCode }.thenBy { it.libVersion },
@@ -64,12 +75,16 @@ sealed interface Extension {
         val apkUrl: String,
         val iconUrl: String,
         val store: ExtensionStore,
+        override val isJavaScript: Boolean = false,
+        val sourcePkgName: String? = null,
         val entryClasses: List<String> = emptyList(),
         val sha256: String? = null,
         val signingCertificate: String? = null,
         val packageSignature: String? = null,
         val size: Long? = null,
     ) : Extension {
+
+        val installPkgName: String get() = sourcePkgName ?: pkgName
 
         val isCompatible: Boolean get() = if (pkgName.startsWith("eu.kanade.tachiyomi.animeextension.")) {
             libVersion in setOf(14.0, 16.0, 17.0)
@@ -111,6 +126,8 @@ sealed interface Extension {
         override val hasUpdate: Boolean = false,
         val isObsolete: Boolean = false,
         override val store: ExtensionStore? = null,
+        override val isJavaScript: Boolean = false,
+        override val sourceRepositoryUrl: String? = null,
     ) : Installed
 
     /**

@@ -2,6 +2,7 @@ package eu.kanade.presentation.more.settings.screen.browse.components
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,8 @@ fun ExtensionStoresScreen(
     onClickRefresh: () -> Unit,
     navigateUp: () -> Unit,
     title: String = stringResource(MR.strings.extensionStores),
+    additionalContent: LazyListScope.() -> Unit = {},
+    hasAdditionalContent: Boolean = false,
 ) {
     val lazyListState = rememberLazyListState()
     Scaffold(
@@ -58,7 +61,7 @@ fun ExtensionStoresScreen(
             )
         },
     ) { paddingValues ->
-        if (state.isEmpty) {
+        if (state.isEmpty && !hasAdditionalContent) {
             EmptyScreen(
                 MR.strings.extensionStoresScreen_emptyLabel,
                 modifier = Modifier.padding(paddingValues),
@@ -75,6 +78,7 @@ fun ExtensionStoresScreen(
             onOpenWebsite = onOpenWebsite,
             onOpenDiscord = onOpenDiscord,
             onClickDelete = onClickDelete,
+            additionalContent = additionalContent,
         )
     }
 }

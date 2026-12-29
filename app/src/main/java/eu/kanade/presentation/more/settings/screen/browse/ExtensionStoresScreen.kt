@@ -27,6 +27,7 @@ class ExtensionStoresScreen(
         val navigator = LocalNavigator.currentOrThrow
 
         val viewModel = metroViewModel<ExtensionStoresViewModel>()
+        val js = mihon.feature.javascript.rememberJsRepositoryUi("comic")
         val browseFile = mihon.feature.extensions.rememberExtensionFilePicker(video = false) {
             viewModel.dismissDialog()
         }
@@ -50,7 +51,12 @@ class ExtensionStoresScreen(
             onOpenWebsite = { it.contact.website.let(context::openInBrowser) },
             onOpenDiscord = { it.contact.discord?.let(context::openInBrowser) },
             onClickDelete = { viewModel.showDialog(ExtensionStoreDialog.Delete(it)) },
-            onClickRefresh = { viewModel.refreshRepos() },
+            onClickRefresh = {
+                viewModel.refreshRepos()
+                js.refresh()
+            },
+            additionalContent = js.content,
+            hasAdditionalContent = js.hasContent,
             navigateUp = navigator::pop,
         )
 
@@ -66,7 +72,11 @@ class ExtensionStoresScreen(
                     onDismissRequest = viewModel::dismissDialog,
                     onCreate = { viewModel.createRepo(it) },
                     onBrowse = browseFile,
-                    storeIndexUrls = successState.stores.map { it.indexUrl }.toSet(),
+                    storeIndexUrls = (
+                        successState.stores.map {
+                            it.indexUrl
+                        } + js.repositories.map { it.indexUrl }
+                        ).toSet(),
                     processing = dialog.processing,
                     errorMessage = dialog.errorMessage,
                 )

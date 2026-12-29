@@ -41,6 +41,7 @@ class ExtensionStoresViewModel(
     private val extensionManager: ExtensionManager,
     private val context: Context,
     private val videoExtensions: VideoExtensionManager,
+    private val jsPackages: mihon.feature.javascript.JsPackages,
 ) : ViewModel() {
 
     private val dialog = MutableStateFlow<ExtensionStoreDialog?>(null)
@@ -68,11 +69,20 @@ class ExtensionStoresViewModel(
                     else -> it
                 }
             }
-            addExtensionStore(baseUrl)
-                .onSuccess {
+            val result = try {
+                if (!jsPackages.trySaveRepository(baseUrl, "comic")) {
+                    addExtensionStore(baseUrl).getOrThrow()
                     extensionManager.findAvailableExtensions()
-                    dismissDialog()
                 }
+                Result.success(Unit)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+            result.onSuccess {
+                dismissDialog()
+            }
                 .onFailure { throwable ->
                     if (throwable is RepositoryContentMismatch) {
                         dialog.value = ExtensionStoreDialog.WrongContent(throwable.url)
@@ -107,8 +117,10 @@ class ExtensionStoresViewModel(
     fun addVideoRepo(url: String) {
         viewModelScope.launch {
             try {
-                videoExtensions.addRepository(videoExtensions.inspectRepository(url))
-                videoExtensions.refresh()
+                if (!jsPackages.trySaveRepository(url, "video")) {
+                    videoExtensions.addRepository(videoExtensions.inspectRepository(url))
+                    videoExtensions.refresh()
+                }
                 dismissDialog()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

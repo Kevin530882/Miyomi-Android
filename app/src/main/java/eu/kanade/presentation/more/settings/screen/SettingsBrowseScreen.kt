@@ -37,30 +37,28 @@ object SettingsBrowseScreen : SearchableSettings {
 
         val reposCount by getExtensionStoreCountAsFlow().collectAsState(0)
         val videoRepos by context.appGraph.videoExtensions.repositories.collectAsState()
+        val jsRepos by context.appGraph.jsPackages.repositories.collectAsState()
+        val comicCount = reposCount + jsRepos.count { repo -> repo.entries.any { it.kind == "comic" } }
+        val videoCount = videoRepos.size + jsRepos.count { repo -> repo.entries.any { it.kind == "video" } }
 
         return listOf(
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.label_sources),
                 preferenceItems = listOf(
-                    Preference.PreferenceItem.TextPreference(
-                        title = "JavaScript repositories",
-                        subtitle = "Shared comic/video sources · saved catalogues and installed extensions",
-                        onClick = { navigator.push(mihon.feature.javascript.JsExtensionsScreen) },
-                    ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = sourcePreferences.hideInLibraryItems,
                         title = stringResource(MR.strings.pref_hide_in_library_items),
                     ),
                     Preference.PreferenceItem.TextPreference(
                         title = androidx.compose.ui.res.stringResource(R.string.comic_repositories_title),
-                        subtitle = pluralStringResource(MR.plurals.num_repos, reposCount.toInt(), reposCount),
+                        subtitle = pluralStringResource(MR.plurals.num_repos, comicCount.toInt(), comicCount),
                         onClick = {
                             navigator.push(ExtensionStoresScreen())
                         },
                     ),
                     Preference.PreferenceItem.TextPreference(
                         title = androidx.compose.ui.res.stringResource(R.string.video_repositories_title),
-                        subtitle = pluralStringResource(MR.plurals.num_repos, videoRepos.size, videoRepos.size),
+                        subtitle = pluralStringResource(MR.plurals.num_repos, videoCount, videoCount),
                         onClick = { navigator.push(VideoRepositoriesScreen) },
                     ),
                 ),

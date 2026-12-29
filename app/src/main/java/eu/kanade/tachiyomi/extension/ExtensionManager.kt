@@ -21,9 +21,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -37,21 +39,23 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import mihon.domain.extension.interactor.UpdateExtensionStores
+import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import mihon.feature.extensions.confirmExtensionOrigin
 import mihon.feature.extensions.extensionOrigin
+import mihon.feature.javascript.JsComicSource
+import mihon.feature.javascript.JsPackage
+import mihon.feature.javascript.JsPackages
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import java.util.Locale
 
 /**
- * The manager of extensions installed as another apk which extend the available sources. It handles
- * the retrieval of remotely available extensions as well as installing, updating and removing them.
- * To avoid malicious distribution, every extension must be signed and it will only be loaded if its
- * signature is trusted, otherwise the user will be prompted with a warning to trust it before being
- * loaded.
+ * Manages native APK extensions and shared JavaScript extensions in the common Browse catalog.
+ * Native APKs require a trusted signing key; JavaScript packages are integrity-checked and require
+ * explicit user confirmation before installation.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -64,6 +68,7 @@ class ExtensionManager(
     private val updateExtensionStores: UpdateExtensionStores,
     private val installer: ExtensionInstaller,
     private val extensionUpdateNotifier: ExtensionUpdateNotifier,
+    private val jsPackages: JsPackages,
 ) {
 
     private val initialized = CompletableDeferred<Unit>()
@@ -75,12 +80,19 @@ class ExtensionManager(
     private var stores = emptyList<ExtensionStore>()
 
     private val loadedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.Loaded>())
-    val loadedExtensionsFlow = loadedExtensionMapFlow.mapExtensionsWhenInitialized()
+    private val nativeAvailableExtensionListFlow = MutableStateFlow(emptyList<Extension.Available>())
+    private val availableExtensionListFlow = MutableStateFlow(emptyList<Extension.Available>())
+
+    val loadedExtensionsFlow = combine(
+        loadedExtensionMapFlow.mapExtensionsWhenInitialized(),
+        jsPackages.packages,
+        availableExtensionListFlow,
+    ) { loaded, scripts, available ->
+        loaded + scripts.filter { it.kind == "comic" }.map { script -> script.toLoadedExtension(available) }
+    }
+
     val updatesCount = loadedExtensionsFlow.map { extensions -> extensions.count { it.hasUpdate && !it.isObsolete } }
         .stateIn(scope, SharingStarted.Eagerly, 0)
-
-    // Every store's listing, since more than one store can list the same extension
-    private val availableExtensionListFlow = MutableStateFlow(emptyList<Extension.Available>())
 
     // Keep each repository visible even if it shares a package and signing key with another repository.
     val availableExtensionsFlow = availableExtensionListFlow
@@ -100,6 +112,14 @@ class ExtensionManager(
     private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages.isSet()
 
     init {
+        updateAvailableExtensions()
+        scope.launch(Dispatchers.IO) {
+            jsPackages.repositories.collectLatest { updateAvailableExtensions() }
+        }
+        scope.launch(Dispatchers.IO) {
+            jsPackages.packages.collectLatest { updatePendingUpdatesCount() }
+        }
+
         scope.launch(Dispatchers.IO) {
             loadExtensions()
             ExtensionInstallReceiver(InstallationListener(), scope).register(context)
@@ -127,7 +147,7 @@ class ExtensionManager(
 
     suspend fun getLoadedExtensions(): List<Extension.Loaded> {
         initialized.await()
-        return loadedExtensionMapFlow.value.values.toList()
+        return loadedExtensionsFlow.first()
     }
 
     suspend fun getNotLoadedExtensions(): List<Extension.NotLoaded> {
@@ -161,6 +181,34 @@ class ExtensionManager(
     }
 
     fun getSourceData(id: Long) = availableExtensionsSourcesData[id]
+
+    private fun JsPackage.toLoadedExtension(available: List<Extension.Available>): Extension.Loaded {
+        val store = repositoryUrl?.let(jsPackages::extensionStore)
+        val installed = Extension.Loaded(
+            name = name,
+            pkgName = pkg,
+            versionName = versionCode.toString(),
+            versionCode = versionCode,
+            libVersion = 1.6,
+            lang = language,
+            contentWarning = when (contentWarning.uppercase()) {
+                "MIXED" -> ContentWarning.MIXED
+                "NSFW" -> ContentWarning.NSFW
+                else -> if (nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
+            },
+            isShared = false,
+            signatures = emptyList(),
+            pkgFactory = null,
+            sources = listOf(JsComicSource(this, jsPackages)),
+            store = store,
+            isJavaScript = true,
+            sourceRepositoryUrl = repositoryUrl,
+        )
+        return installed.copy(
+            isObsolete = available.isNotEmpty() && installed.findListing(available) == null,
+            hasUpdate = installed.findUpdate(available) != null,
+        )
+    }
 
     /**
      * Loads and registers the installed extensions. Safe to call again: every extension is judged
@@ -197,6 +245,9 @@ class ExtensionManager(
      */
     suspend fun findAvailableExtensions() {
         val extensions: List<Extension.Available> = try {
+            jsPackages.refreshRepositories().forEach { failure ->
+                logcat(LogPriority.WARN) { failure }
+            }
             updateExtensionStores()
             fetchExtensions()
         } catch (e: Exception) {
@@ -215,6 +266,9 @@ class ExtensionManager(
      */
     suspend fun checkForUpdates() {
         val extensions = try {
+            jsPackages.refreshRepositories().forEach { failure ->
+                logcat(LogPriority.WARN) { failure }
+            }
             updateExtensionStores()
             fetchExtensions()
         } catch (e: Exception) {
@@ -225,7 +279,10 @@ class ExtensionManager(
         initialized.await()
         setAvailableExtensions(extensions)
 
-        val names = (loadedExtensionMapFlow.value.values + notLoadedExtensionMapFlow.value.values)
+        val scriptExtensions = jsPackages.packages.value
+            .filter { it.kind == "comic" }
+            .map { it.toLoadedExtension(availableExtensionListFlow.value) }
+        val names = (loadedExtensionMapFlow.value.values + scriptExtensions + notLoadedExtensionMapFlow.value.values)
             .filter { it.hasUpdate }
             .map { it.name }
         if (names.isNotEmpty()) {
@@ -238,8 +295,13 @@ class ExtensionManager(
     }
 
     private fun setAvailableExtensions(extensions: List<Extension.Available>) {
-        enableAdditionalSubLanguages(extensions)
+        nativeAvailableExtensionListFlow.value = extensions
+        updateAvailableExtensions()
+    }
 
+    private fun updateAvailableExtensions() {
+        val extensions = nativeAvailableExtensionListFlow.value + jsPackages.availableExtensions("comic")
+        enableAdditionalSubLanguages(extensions)
         availableExtensionListFlow.value = extensions
         refreshStatuses()
         setupAvailableExtensionsSourcesDataMap(extensions)
@@ -283,6 +345,20 @@ class ExtensionManager(
      * @param extension The extension to be installed.
      */
     fun installExtension(extension: Extension.Available): Flow<InstallStep> {
+        if (extension.isJavaScript) {
+            return flow {
+                emit(InstallStep.Pending)
+                try {
+                    emit(InstallStep.Downloading)
+                    jsPackages.installRepositoryPackage(extension.store.indexUrl, extension.installPkgName, "comic")
+                    emit(InstallStep.Installed)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    emit(InstallStep.Error(error.message ?: "JavaScript extension installation failed"))
+                }
+            }
+        }
         return installer.downloadAndInstall(extension)
     }
 
@@ -294,6 +370,17 @@ class ExtensionManager(
      * @param extension The extension to be updated.
      */
     fun updateExtension(extension: Extension.Installed): Flow<InstallStep> {
+        if (extension.isJavaScript) {
+            return flow {
+                emit(InstallStep.Pending)
+                val update = extension.findUpdate(availableExtensionListFlow.value)
+                if (update == null) {
+                    emit(InstallStep.Idle)
+                } else {
+                    emitAll(installExtension(update))
+                }
+            }
+        }
         return flow {
             emit(InstallStep.Pending)
             try {
@@ -339,7 +426,11 @@ class ExtensionManager(
      * @param extension The extension to uninstall.
      */
     fun uninstallExtension(extension: Extension.Installed) {
-        installer.uninstallApk(extension.pkgName)
+        if (extension.isJavaScript) {
+            jsPackages.removeByPackage(extension.pkgName)
+        } else {
+            installer.uninstallApk(extension.pkgName)
+        }
     }
 
     /**
@@ -452,7 +543,16 @@ class ExtensionManager(
     }
 
     private fun updatePendingUpdatesCount() {
-        val pendingUpdateCount = loadedExtensionMapFlow.value.values.count { it.hasUpdate && !it.isObsolete }
+        val scriptUpdateCount = jsPackages.packages.value
+            .filter { it.kind == "comic" }
+            .count {
+                it.toLoadedExtension(availableExtensionListFlow.value).let { loaded ->
+                    loaded.hasUpdate &&
+                        !loaded.isObsolete
+                }
+            }
+        val pendingUpdateCount =
+            loadedExtensionMapFlow.value.values.count { it.hasUpdate && !it.isObsolete } + scriptUpdateCount
         preferences.extensionUpdatesCount.set(pendingUpdateCount)
         if (pendingUpdateCount == 0) {
             extensionUpdateNotifier.dismiss()

@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -214,8 +216,9 @@ private fun VideoExtensionsContent(
     val updates by manager.updates.collectAsStateWithLifecycle()
     var installing by remember { mutableStateOf<String?>(null) }
     var installJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var pendingJsInstall by remember { mutableStateOf<List<Extension.Available>?>(null) }
     var uninstall by remember { mutableStateOf<Extension.Installed?>(null) }
-    fun installAll(extensions: List<Extension.Available>) {
+    fun performInstallAll(extensions: List<Extension.Available>) {
         if (installJob?.isActive == true) return
         installJob = scope.launchUiAction(context) {
             try {
@@ -226,6 +229,14 @@ private fun VideoExtensionsContent(
             } finally {
                 installing = null
             }
+        }
+    }
+    fun installAll(extensions: List<Extension.Available>) {
+        if (installJob?.isActive == true) return
+        if (extensions.any { it.isJavaScript }) {
+            pendingJsInstall = extensions
+        } else {
+            performInstallAll(extensions)
         }
     }
     fun install(extension: Extension.Available) = installAll(listOf(extension))
@@ -263,6 +274,8 @@ private fun VideoExtensionsContent(
                 isShared = !extension.private, signatures = extension.signatures, pkgFactory = null,
                 sources = extension.sources.map { StubSource(it.id, it.lang, it.name) },
                 hasUpdate = updates.any { it.pkgName == extension.pkg }, store = update?.store,
+                isJavaScript = extension.isJavaScript,
+                sourceRepositoryUrl = extension.sourceRepositoryUrl,
             )
         } else {
             Extension.NotLoaded(
@@ -346,6 +359,29 @@ private fun VideoExtensionsContent(
             AsyncImage(model, null, modifier, placeholder = fallback, error = fallback)
         },
     )
+    pendingJsInstall?.let { extensions ->
+        AlertDialog(
+            onDismissRequest = { pendingJsInstall = null },
+            title = { Text("Trust JavaScript extension?") },
+            text = {
+                Text(
+                    "These scripts can make web requests and store source preferences. " +
+                        "Install only code you trust.\n\n" +
+                        extensions.joinToString("\n") { it.name } +
+                        "\n\nRepository: ${extensions.first().store.indexUrl}",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingJsInstall = null
+                    performInstallAll(extensions)
+                }) { Text("Trust and install") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingJsInstall = null }) { Text("Cancel") }
+            },
+        )
+    }
     uninstall?.let { extension ->
         eu.kanade.tachiyomi.ui.browse.extension.ExtensionUninstallConfirmation(
             extensionName = extension.name,

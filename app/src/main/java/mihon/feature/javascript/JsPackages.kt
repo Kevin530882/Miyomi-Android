@@ -41,6 +41,7 @@ internal data class JsPackage(
     val versionCode: Long = 1,
     val apiVersion: Int = 1,
     val nsfw: Int = 1,
+    val contentWarning: String = "",
     val repositoryUrl: String? = null,
 )
 
@@ -127,18 +128,65 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         packageState.value = readPackages()
     }
 
-    internal suspend fun saveRepository(url: String) = withContext(Dispatchers.IO) {
-        val canonical = JsRepository.canonicalUrl(url)
-        val entries = JsRepository.index(network.client, canonical)
-        repositoryStore.save(canonical, entries)
+    internal suspend fun trySaveRepository(url: String, kind: String): Boolean = withContext(Dispatchers.IO) {
+        val canonical = runCatching {
+            JsRepository.canonicalUrl(mihon.data.extension.service.extensionResourceUrl(url))
+        }.getOrNull()
+            ?: return@withContext false
+        val repository = JsRepository.probeRepository(network.client, canonical) ?: return@withContext false
+        JsRepository.requireKind(repository.entries, kind, canonical)
+        repositoryStore.save(canonical, repository.entries, repository.name)
+        true
     }
+
+    internal suspend fun saveRepository(url: String, kind: String? = null) = withContext(Dispatchers.IO) {
+        val canonical = JsRepository.canonicalUrl(url)
+        val repository = JsRepository.repository(network.client, canonical)
+        if (kind != null) JsRepository.requireKind(repository.entries, kind, canonical)
+        repositoryStore.save(canonical, repository.entries, repository.name)
+    }
+
+    internal suspend fun refreshRepositories(): List<String> = withContext(Dispatchers.IO) {
+        buildList {
+            repositories.value.forEach { repository ->
+                try {
+                    saveRepository(repository.indexUrl)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    add("${repository.indexUrl}: ${error.message}")
+                }
+            }
+        }
+    }
+
+    internal fun availableExtensions(kind: String) = JsRepository.availableExtensions(repositories.value, kind)
+
+    internal fun extensionStore(url: String) = JsRepository.extensionStore(
+        url,
+        repositories.value.firstOrNull { it.indexUrl == url }?.name,
+    )
 
     internal suspend fun removeRepository(url: String) = withContext(Dispatchers.IO) {
         repositoryStore.remove(url)
     }
 
+    internal suspend fun installRepositoryPackage(url: String, pkgName: String, kind: String) {
+        val repository = repositories.value.firstOrNull { it.indexUrl == JsRepository.canonicalUrl(url) }
+            ?: error("JavaScript repository is no longer saved")
+        val entry = repository.entries.firstOrNull { it.pkg == pkgName && it.kind == kind }
+            ?: error("JavaScript extension is no longer listed in this repository")
+        install(repositoryPackage(repository.indexUrl, entry), repository.indexUrl)
+    }
+
     internal suspend fun repositoryPackage(url: String, entry: JsRepository.Entry) = withContext(Dispatchers.IO) {
         JsRepository.packageData(network.client, url, entry)
+    }
+
+    internal fun removeByPackage(pkgName: String) {
+        val pkg = packages.value.firstOrNull { it.pkg == pkgName }
+            ?: error("JavaScript extension is no longer installed")
+        remove(pkg)
     }
 
     internal fun remove(pkg: JsPackage) {

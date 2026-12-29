@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -37,6 +38,7 @@ fun ExtensionStoresContent(
     onOpenDiscord: (ExtensionStore) -> Unit,
     onClickDelete: (ExtensionStore) -> Unit,
     modifier: Modifier = Modifier,
+    additionalContent: LazyListScope.() -> Unit = {},
 ) {
     LazyColumn(
         state = lazyListState,
@@ -56,11 +58,12 @@ fun ExtensionStoresContent(
                 )
             }
         }
+        additionalContent()
     }
 }
 
 @Composable
-private fun ExtensionStoresListItem(
+internal fun ExtensionStoresListItem(
     store: ExtensionStore,
     onOpenWebsite: () -> Unit,
     onOpenDiscord: () -> Unit,

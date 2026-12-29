@@ -35,6 +35,14 @@ fun extensionsTab(
 
     val updatesCount by extensionsViewModel.updatesCount.collectAsStateWithLifecycle()
     var privateExtensionToUninstall by remember { mutableStateOf<Extension.Installed?>(null) }
+    var pendingJavaScriptInstall by remember { mutableStateOf<Extension.Available?>(null) }
+    fun installExtension(extension: Extension.Available) {
+        if (extension.isJavaScript) {
+            pendingJavaScriptInstall = extension
+        } else {
+            extensionsViewModel.installExtension(extension)
+        }
+    }
 
     return TabContent(
         titleRes = MR.strings.label_extensions,
@@ -64,7 +72,7 @@ fun extensionsTab(
                 searchQuery = state.searchQuery,
                 onLongClickItem = { extension ->
                     when (extension) {
-                        is Extension.Available -> extensionsViewModel.installExtension(extension)
+                        is Extension.Available -> installExtension(extension)
                         is Extension.Installed -> {
                             if (context.isPackageInstalled(extension.pkgName)) {
                                 extensionsViewModel.uninstallExtension(extension)
@@ -87,7 +95,7 @@ fun extensionsTab(
                         )
                     }
                 },
-                onInstallExtension = extensionsViewModel::installExtension,
+                onInstallExtension = ::installExtension,
                 onOpenExtension = { navigator.push(ExtensionDetailsScreen(it.pkgName)) },
                 onTrustExtension = { extensionsViewModel.trustExtension(it) },
                 onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
@@ -103,6 +111,29 @@ fun extensionsTab(
                     },
                     onDismissRequest = {
                         privateExtensionToUninstall = null
+                    },
+                )
+            }
+
+            pendingJavaScriptInstall?.let { extension ->
+                AlertDialog(
+                    onDismissRequest = { pendingJavaScriptInstall = null },
+                    title = { Text("Trust JavaScript extension?") },
+                    text = {
+                        Text(
+                            "This script can make web requests and store source preferences. " +
+                                "Install only code you trust.\n\n" +
+                                "Repository: ${extension.store.indexUrl}",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingJavaScriptInstall = null
+                            extensionsViewModel.installExtension(extension)
+                        }) { Text("Trust and install") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingJavaScriptInstall = null }) { Text("Cancel") }
                     },
                 )
             }

@@ -6,9 +6,11 @@ import android.content.pm.PackageManager
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.model.Extension
 import io.kotest.matchers.shouldBe
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -21,6 +23,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import mihon.data.extension.service.VideoExtensionStoreService
 import mihon.domain.extension.model.ContentWarning
+import mihon.feature.javascript.JsPackage
+import mihon.feature.javascript.JsPackages
+import mihon.feature.javascript.JsRepository
+import mihon.feature.javascript.SavedJsRepository
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -42,7 +48,8 @@ class VideoFollowupTest {
     private fun manager(
         service: VideoExtensionStoreService,
         scope: kotlinx.coroutines.CoroutineScope,
-        scriptsOverride: mihon.feature.javascript.JsPackages? = null,
+        scriptsOverride: JsPackages? = null,
+        contentWarnings: Set<ContentWarning> = ContentWarning.entries.toSet(),
     ): VideoExtensionManager {
         val preferences = mockk<SharedPreferences> {
             every { getString("repositories", any()) } returns Json.encodeToString(listOf(repository))
@@ -58,11 +65,15 @@ class VideoFollowupTest {
             every { this@mockk.packageManager } returns packageManager
         }
         val sources = mockk<SourcePreferences> {
-            every { enabledContentWarnings.get() } returns ContentWarning.entries.toSet()
+            every { enabledContentWarnings.get() } returns contentWarnings
         }
-        val scripts = scriptsOverride ?: mockk<mihon.feature.javascript.JsPackages> {
+        val scripts = scriptsOverride ?: mockk<JsPackages> {
             every { packages } returns
-                kotlinx.coroutines.flow.MutableStateFlow(emptyList<mihon.feature.javascript.JsPackage>())
+                kotlinx.coroutines.flow.MutableStateFlow(emptyList<JsPackage>())
+            every { repositories } returns
+                kotlinx.coroutines.flow.MutableStateFlow(emptyList<SavedJsRepository>())
+            every { availableExtensions(any()) } returns emptyList()
+            coEvery { refreshRepositories() } returns emptyList()
         }
         return VideoExtensionManager(context, service, mockk(), Json, sources, scope, scripts)
     }
@@ -74,7 +85,7 @@ class VideoFollowupTest {
 
     @Test
     fun `normal video extension uninstall also removes a JavaScript package`() = runTest {
-        val pkg = mihon.feature.javascript.JsPackage(
+        val pkg = JsPackage(
             "miyomi.video.en.test",
             "900000000000000001",
             "Test JS",
@@ -83,8 +94,10 @@ class VideoFollowupTest {
             "",
         )
         val state = kotlinx.coroutines.flow.MutableStateFlow(listOf(pkg))
-        val scripts = mockk<mihon.feature.javascript.JsPackages> {
+        val scripts = mockk<JsPackages> {
             every { packages } returns state
+            every { repositories } returns
+                kotlinx.coroutines.flow.MutableStateFlow(emptyList<SavedJsRepository>())
             every { remove(pkg) } answers { state.value = emptyList() }
         }
         val manager = manager(service(), backgroundScope, scripts)
@@ -104,6 +117,63 @@ class VideoFollowupTest {
         coVerify(exactly = 1) { service.getExtensions(any()) }
         manager.refresh()
         coVerify(exactly = 2) { service.getExtensions(any()) }
+    }
+
+    @Test
+    fun `shared video extension appears in browse and uses the JavaScript installer`() = runTest {
+        val indexUrl = "https://repo.example/video/index.json"
+        val entry = JsRepository.Entry(
+            pkg = "miyomi.video.test.source",
+            sourceId = "900000000000000002",
+            name = "Test JS Video",
+            kind = "video",
+            versionCode = 2,
+            apiVersion = 1,
+            packageUrl = "packages/test.json",
+            packageSha256 = "a".repeat(64),
+            packageSize = 1,
+            nsfw = 0,
+            baseUrl = "https://example.invalid",
+        )
+        val listing = JsRepository.availableExtensions(
+            listOf(SavedJsRepository(indexUrl, listOf(entry))),
+            "video",
+        ).single()
+        val scripts = mockk<JsPackages> {
+            every { packages } returns
+                kotlinx.coroutines.flow.MutableStateFlow(emptyList<JsPackage>())
+            every { repositories } returns
+                kotlinx.coroutines.flow.MutableStateFlow(listOf(SavedJsRepository(indexUrl, listOf(entry))))
+            every { availableExtensions("video") } returns listOf(listing)
+            coEvery { refreshRepositories() } returns emptyList()
+            coEvery { installRepositoryPackage(indexUrl, entry.pkg, "video") } just Runs
+        }
+        val manager = manager(service(), backgroundScope, scripts)
+
+        manager.ensureAvailableLoaded()
+        manager.available.value shouldBe listOf(listing)
+        manager.install(listing)
+
+        coVerify(exactly = 1) { scripts.installRepositoryPackage(indexUrl, entry.pkg, "video") }
+    }
+
+    @Test
+    fun `shared video listings respect the same content filters after refresh`() = runTest {
+        val entry = JsRepository.Entry(
+            "miyomi.video.restricted", "900000000000000003", "Restricted", "video", 1, 1,
+            "packages/restricted.json", "a".repeat(64), 123, nsfw = 1, baseUrl = "https://source.example",
+        )
+        val saved = listOf(SavedJsRepository("https://repo.example/index.json", listOf(entry)))
+        val listing = JsRepository.availableExtensions(saved, "video").single()
+        val scripts = mockk<JsPackages> {
+            every { packages } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList<JsPackage>())
+            every { repositories } returns kotlinx.coroutines.flow.MutableStateFlow(saved)
+            every { availableExtensions("video") } returns listOf(listing)
+            coEvery { refreshRepositories() } returns emptyList()
+        }
+        val manager = manager(service(), backgroundScope, scripts, setOf(ContentWarning.SAFE))
+        manager.ensureAvailableLoaded()
+        manager.available.value shouldBe emptyList()
     }
 
     @Test
