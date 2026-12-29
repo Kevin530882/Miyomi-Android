@@ -31,6 +31,7 @@ class AndroidSourceManager(
     private val sourceRepository: StubSourceRepository,
     private val localSource: LocalSource,
     private val downloadManager: Lazy<DownloadManager>,
+    private val jsPackages: mihon.feature.javascript.JsPackages,
 ) : SourceManager {
 
     /**
@@ -46,19 +47,30 @@ class AndroidSourceManager(
 
     init {
         scope.launch {
-            extensionManager.loadedExtensionsFlow
-                .collectLatest { extensions ->
-                    val mutableMap = ConcurrentHashMap<Long, Source>(
-                        mapOf(LocalSource.ID to localSource),
-                    )
-                    extensions.forEach { extension ->
-                        extension.sources.forEach {
-                            mutableMap[it.id] = it
-                            registerStubSource(StubSource.from(it))
-                        }
+            kotlinx.coroutines.flow.combine(extensionManager.loadedExtensionsFlow, jsPackages.packages) {
+                    extensions,
+                    scripts,
+                ->
+                extensions to scripts
+            }.collectLatest { (extensions, scripts) ->
+                val mutableMap = ConcurrentHashMap<Long, Source>(
+                    mapOf(LocalSource.ID to localSource),
+                )
+                extensions.forEach { extension ->
+                    extension.sources.forEach {
+                        mutableMap[it.id] = it
+                        registerStubSource(StubSource.from(it))
                     }
-                    sourcesMapFlow.value = mutableMap
                 }
+                scripts.filter { it.kind == "comic" }.forEach { pkg ->
+                    val source = mihon.feature.javascript.JsComicSource(pkg, jsPackages)
+                    if (!mutableMap.containsKey(source.id)) {
+                        mutableMap[source.id] = source
+                        registerStubSource(StubSource.from(source))
+                    }
+                }
+                sourcesMapFlow.value = mutableMap
+            }
         }
 
         scope.launch {

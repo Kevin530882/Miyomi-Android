@@ -42,29 +42,56 @@ class VideoFollowupTest {
     private fun manager(
         service: VideoExtensionStoreService,
         scope: kotlinx.coroutines.CoroutineScope,
+        scriptsOverride: mihon.feature.javascript.JsPackages? = null,
     ): VideoExtensionManager {
         val preferences = mockk<SharedPreferences> {
             every { getString("repositories", any()) } returns Json.encodeToString(listOf(repository))
             every { getStringSet(any(), any()) } returns emptySet()
             every { getLong("last_used_source", -1L) } returns -1L
         }
-        val packages = mockk<PackageManager> {
+        val packageManager = mockk<PackageManager> {
             every { getInstalledPackages(any<Int>()) } returns emptyList()
         }
         val context = mockk<Context> {
             every { getSharedPreferences(any(), any()) } returns preferences
             every { filesDir } returns directory
-            every { packageManager } returns packages
+            every { this@mockk.packageManager } returns packageManager
         }
         val sources = mockk<SourcePreferences> {
             every { enabledContentWarnings.get() } returns ContentWarning.entries.toSet()
         }
-        return VideoExtensionManager(context, service, mockk(), Json, sources, scope)
+        val scripts = scriptsOverride ?: mockk<mihon.feature.javascript.JsPackages> {
+            every { packages } returns
+                kotlinx.coroutines.flow.MutableStateFlow(emptyList<mihon.feature.javascript.JsPackage>())
+        }
+        return VideoExtensionManager(context, service, mockk(), Json, sources, scope, scripts)
     }
 
     private fun service() = mockk<VideoExtensionStoreService> {
         coEvery { fetch(repository.indexUrl) } returns Result.success(repository.toStore())
         coEvery { getExtensions(any()) } returns Result.success(emptyList())
+    }
+
+    @Test
+    fun `normal video extension uninstall also removes a JavaScript package`() = runTest {
+        val pkg = mihon.feature.javascript.JsPackage(
+            "miyomi.video.en.test",
+            "900000000000000001",
+            "Test JS",
+            "video",
+            "https://example.invalid",
+            "",
+        )
+        val state = kotlinx.coroutines.flow.MutableStateFlow(listOf(pkg))
+        val scripts = mockk<mihon.feature.javascript.JsPackages> {
+            every { packages } returns state
+            every { remove(pkg) } answers { state.value = emptyList() }
+        }
+        val manager = manager(service(), backgroundScope, scripts)
+        manager.loadInstalled()
+        manager.installed.value.single().pkg shouldBe pkg.pkg
+        manager.uninstall(pkg.pkg)
+        manager.installed.value shouldBe emptyList()
     }
 
     @Test

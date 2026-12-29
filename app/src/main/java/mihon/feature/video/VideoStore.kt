@@ -371,6 +371,30 @@ class VideoStore(
         saveInternal(title).also { revision.update { it + 1 } }
     }
 
+    suspend fun saveCloudTitle(incoming: VideoTitle, expectedMembership: Boolean?): VideoTitle =
+        withContext(Dispatchers.IO) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val current = titlesInternal().firstOrNull {
+                    it.sourceId == incoming.sourceId && it.url == incoming.url
+                }
+                val title = incoming.copy(
+                    favorite = if (current != null && current.favorite != expectedMembership) {
+                        current.favorite
+                    } else {
+                        incoming.favorite
+                    },
+                    notes = current?.notes ?: incoming.notes,
+                    customCoverVersion = current?.customCoverVersion ?: incoming.customCoverVersion,
+                )
+                saveInternal(title).also { db.setTransactionSuccessful() }
+            } finally {
+                db.endTransaction()
+                revision.update { it + 1 }
+            }
+        }
+
     private fun saveInternal(incoming: VideoTitle): VideoTitle {
         val title = if (incoming.parentId != null && incoming.favorite) {
             val parent = titlesInternal().first { it.id == incoming.parentId }
@@ -724,6 +748,30 @@ class VideoStore(
     }
 
     suspend fun tracks(titleId: Long): List<VideoTracking> = withContext(Dispatchers.IO) { tracksInternal(titleId) }
+
+    /** Sync applies explicit resets as well as forward progress, unlike backup restoration. */
+    suspend fun applyCloudProgress(
+        expected: VideoEpisode,
+        position: Long,
+        duration: Long,
+        watched: Boolean,
+        bookmark: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        writableDatabase.execSQL(
+            "UPDATE episodes SET position=CASE WHEN position=? THEN ? ELSE position END, " +
+                "duration=CASE WHEN duration=? THEN ? ELSE duration END, " +
+                "watched=CASE WHEN watched=? THEN ? ELSE watched END, " +
+                "bookmark=CASE WHEN bookmark=? THEN ? ELSE bookmark END WHERE id=?",
+            arrayOf(
+                expected.position, position.coerceAtLeast(0),
+                expected.duration, duration.coerceAtLeast(0),
+                if (expected.watched) 1 else 0, if (watched) 1 else 0,
+                if (expected.bookmark) 1 else 0, if (bookmark) 1 else 0,
+                expected.id,
+            ),
+        )
+        revision.update { it + 1 }
+    }
 
     suspend fun migrate(
         originalId: Long,

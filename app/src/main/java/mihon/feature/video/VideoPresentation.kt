@@ -184,7 +184,7 @@ internal fun VideoLibraryMembershipDialog(title: VideoTitle, dismiss: () -> Unit
                 dismissOnConfirm = false,
                 sourceMissing = { manga -> installed.none { it.sources.any { source -> source.id == manga.source } } },
                 onOpenManga = { navigator.push(VideoDetailsScreen(it.id)) },
-                onMigrate = { navigator.push(VideoGlobalSearchScreen(it.title, it.id)) },
+                onMigrate = { navigator.push(VideoMigrationTargetScreen(it.id, title.id)) },
                 sourceProvider = { manga ->
                     val source = installed.flatMap { it.sources }.firstOrNull { it.id == manga.source }
                     tachiyomi.domain.source.model.StubSource(

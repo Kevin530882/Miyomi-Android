@@ -447,6 +447,7 @@ internal fun VideoMigrationDialogs(
     onCandidate: (VideoTitle?) -> Unit,
     remainingTitleIds: List<Long>,
     selectedSourceIds: List<Long>?,
+    onDismiss: () -> Unit = { onCandidate(null) },
 ) {
     val context = LocalContext.current
     val graph = context.appGraph
@@ -508,7 +509,7 @@ internal fun VideoMigrationDialogs(
             }
         }
         MigrationDataDialog(
-            onDismissRequest = { onCandidate(null) },
+            onDismissRequest = onDismiss,
             onShowEntry = {
                 scope.launchUiAction(context) {
                     val saved = graph.videoStore.find(target.sourceId, target.url) ?: graph.videoStore.save(target)
@@ -537,7 +538,10 @@ internal fun VideoMigrationDialogs(
 
     if (seasonChoices.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { seasonChoices = emptyList() },
+            onDismissRequest = {
+                seasonChoices = emptyList()
+                onDismiss()
+            },
             title = { Text("Choose the matching target season") },
             text = {
                 LazyColumn {
@@ -550,7 +554,10 @@ internal fun VideoMigrationDialogs(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { seasonChoices = emptyList() }) { Text("Cancel") }
+                TextButton(onClick = {
+                    seasonChoices = emptyList()
+                    onDismiss()
+                }) { Text("Cancel") }
             },
         )
     }

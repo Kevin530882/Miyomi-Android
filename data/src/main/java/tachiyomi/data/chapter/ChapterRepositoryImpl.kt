@@ -30,6 +30,20 @@ class ChapterRepositoryImpl(
         partialUpdate(chapterUpdate)
     }
 
+    override suspend fun updateProgressIfUnchanged(expected: Chapter, update: ChapterUpdate): Boolean =
+        database.transactionWithResult {
+            val current = getChapterById(expected.id)
+            if (current == null) return@transactionWithResult false
+            database.chapterQueries.update(
+                userRead = if (current.read == expected.read) update.read else null,
+                userBookmark = if (current.bookmark == expected.bookmark) update.bookmark else null,
+                userLastPageRead = if (current.lastPageRead == expected.lastPageRead) update.lastPageRead else null,
+                stateDateFetch = null,
+                id = expected.id,
+            )
+            true
+        }
+
     override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) {
         partialUpdate(*chapterUpdates.toTypedArray())
     }

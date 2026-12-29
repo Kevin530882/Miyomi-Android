@@ -283,6 +283,7 @@ dependencies {
 
     // HTML parser
     implementation(libs.jsoup)
+    implementation("org.mozilla:rhino:1.8.1")
 
     // Disk
     implementation(libs.unifile)

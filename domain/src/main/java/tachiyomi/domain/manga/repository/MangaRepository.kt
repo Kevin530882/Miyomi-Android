@@ -51,6 +51,8 @@ interface MangaRepository {
 
     suspend fun update(update: MangaUpdate): Boolean
 
+    suspend fun updateMembershipIfUnchanged(expected: Manga, update: MangaUpdate): Boolean
+
     suspend fun updateRemote(update: MangaRemoteUpdate): Boolean
 
     suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean

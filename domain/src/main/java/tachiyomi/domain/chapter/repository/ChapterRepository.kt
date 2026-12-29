@@ -10,6 +10,8 @@ interface ChapterRepository {
 
     suspend fun update(chapterUpdate: ChapterUpdate)
 
+    suspend fun updateProgressIfUnchanged(expected: Chapter, update: ChapterUpdate): Boolean
+
     suspend fun updateAll(chapterUpdates: List<ChapterUpdate>)
 
     suspend fun updateFromRemote(

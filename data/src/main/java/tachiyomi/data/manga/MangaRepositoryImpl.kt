@@ -185,6 +185,13 @@ class MangaRepositoryImpl(
         }
     }
 
+    override suspend fun updateMembershipIfUnchanged(expected: Manga, update: MangaUpdate): Boolean =
+        database.transactionWithResult {
+            if (getMangaById(expected.id).favoriteAt != expected.favoriteAt) return@transactionWithResult false
+            partialUpdate(update)
+            true
+        }
+
     override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean {
         return try {
             partialUpdate(*mangaUpdates.toTypedArray())

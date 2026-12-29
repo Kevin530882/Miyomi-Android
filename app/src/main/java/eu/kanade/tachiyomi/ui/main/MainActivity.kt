@@ -135,6 +135,11 @@ class MainActivity : BaseActivity() {
         registerSecureActivity(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (startupDatabaseReady) graph.cloudSync.enqueue()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         graph.inject(this)
         // Existing installations must not stay filtered by a global mode whose toggle has been removed.
@@ -155,6 +160,7 @@ class MainActivity : BaseActivity() {
         lifecycleScope.launch {
             databaseRepository.awaitOpen()
             startupDatabaseReady = true
+            graph.cloudSync.enqueue()
         }
 
         // Do not let the launcher create a new activity http://stackoverflow.com/questions/16283079

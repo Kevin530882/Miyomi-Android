@@ -15,6 +15,19 @@ class ExtensionInstallerPreference(
 ) : Preference<ExtensionInstaller> {
 
     private val basePref = preferenceStore.getEnum(key(), defaultValue())
+    private val directInstallMigrated = preferenceStore.getBoolean(
+        Preference.appStateKey("miyomi_direct_extension_install_migrated"),
+        false,
+    )
+
+    init {
+        // Existing installs otherwise keep the system installer and its confirmation/permission round trip.
+        // Do this once so an explicit later choice in Advanced settings is still respected.
+        if (!directInstallMigrated.get()) {
+            basePref.set(ExtensionInstaller.PRIVATE)
+            directInstallMigrated.set(true)
+        }
+    }
 
     override fun key() = "extension_installer"
 
@@ -26,11 +39,7 @@ class ExtensionInstallerPreference(
         }
     }
 
-    override fun defaultValue() = if (context.hasMiuiPackageInstaller) {
-        ExtensionInstaller.LEGACY
-    } else {
-        ExtensionInstaller.PACKAGEINSTALLER
-    }
+    override fun defaultValue() = ExtensionInstaller.PRIVATE
 
     private fun check(value: ExtensionInstaller): ExtensionInstaller {
         when (value) {

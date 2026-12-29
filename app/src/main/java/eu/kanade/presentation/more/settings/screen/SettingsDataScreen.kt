@@ -97,12 +97,19 @@ object SettingsDataScreen : SearchableSettings {
         val context = LocalContext.current
         val backupPreferences = remember { context.appGraph.backupPreferences }
         val storagePreferences = remember { context.appGraph.storagePreferences }
+        val navigator = LocalNavigator.currentOrThrow
 
         return listOf(
             getStorageLocationPref(storagePreferences = storagePreferences),
             Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.pref_storage_location_info)),
 
             getBackupAndRestoreGroup(backupPreferences = backupPreferences),
+            Preference.PreferenceItem.TextPreference(title = "Google Drive sync", onClick = {
+                navigator.push(mihon.feature.sync.CloudSyncScreen)
+            }),
+            Preference.PreferenceItem.TextPreference(title = "JavaScript extensions", onClick = {
+                navigator.push(mihon.feature.javascript.JsExtensionsScreen)
+            }),
             getDataGroup(),
             getExportGroup(),
         )

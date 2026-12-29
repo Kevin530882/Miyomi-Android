@@ -1,0 +1,183 @@
+package mihon.feature.javascript
+
+import android.content.Context
+import android.util.Base64
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.network.NetworkHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import mihon.app.di.appGraph
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+@Serializable
+internal data class JsPackage(
+    val pkg: String,
+    val sourceId: String,
+    val name: String,
+    val kind: String,
+    val baseUrl: String,
+    val script: String,
+    val language: String = "en",
+    val versionCode: Long = 1,
+    val apiVersion: Int = 1,
+)
+
+@Inject
+@SingleIn(AppScope::class)
+class JsPackages(private val context: Context, private val network: NetworkHelper) {
+    private val directory = File(context.filesDir, "javascript_extensions").apply { mkdirs() }
+    private val json = Json { ignoreUnknownKeys = true }
+    private val packageState = MutableStateFlow(readPackages())
+    internal val packages = packageState.asStateFlow()
+
+    private fun readPackages(): List<JsPackage> = directory.listFiles().orEmpty()
+        .filter { it.extension == "json" }.mapNotNull {
+            runCatching { json.decodeFromString<JsPackage>(it.readText()).also(::validate) }.getOrNull()
+        }
+
+    private fun validate(pkg: JsPackage) {
+        require(pkg.pkg.matches(Regex("[a-zA-Z0-9_.-]{1,160}"))) { "Invalid package ID" }
+        require(pkg.sourceId.toLongOrNull()?.let { it > 0 } == true) { "sourceId must be a positive decimal string" }
+        require(pkg.kind in listOf("video", "comic") && pkg.apiVersion == 1) {
+            "Unsupported extension API or media kind"
+        }
+        require(pkg.name.isNotBlank() && pkg.versionCode > 0)
+        require(pkg.baseUrl.startsWith("https://")) { "Source URL must use HTTPS" }
+        require(pkg.script.toByteArray().size <= 2 * 1024 * 1024) { "Script exceeds 2 MiB" }
+    }
+
+    internal suspend fun install(data: String) = withContext(Dispatchers.IO) {
+        require(data.toByteArray().size <= 3 * 1024 * 1024) { "Package exceeds 3 MiB" }
+        val pkg = json.decodeFromString<JsPackage>(data).also(::validate)
+        val existing = packages.value.firstOrNull { it.pkg == pkg.pkg }
+        require(existing == null || (existing.sourceId == pkg.sourceId && existing.kind == pkg.kind)) {
+            "Updates must preserve source identity and media kind"
+        }
+        require(existing == null || pkg.versionCode >= existing.versionCode) { "Extension downgrade rejected" }
+        require(
+            packages.value.none {
+                it.pkg != pkg.pkg && it.sourceId == pkg.sourceId
+            },
+        ) { "Source ID already installed" }
+        val graph = context.appGraph
+        if (pkg.kind == "comic") {
+            val source = graph.sourceManager.get(pkg.sourceId.toLong())
+            require(source == null || source is JsComicSource) { "Source ID belongs to an installed Android extension" }
+        } else {
+            require(
+                graph.videoExtensions.installed.value.none { extension ->
+                    extension.sources.any { it.id == pkg.sourceId.toLong() && it !is JsVideoSource }
+                },
+            ) { "Source ID belongs to an installed Android extension" }
+        }
+        // Import validation deliberately has no network or preference bridge.
+        JsRuntime { _, _ -> error("Host calls are only available inside extension handlers") }.call(pkg.script, null)
+        val file = android.util.AtomicFile(File(directory, "${pkg.pkg}.json"))
+        val output = file.startWrite()
+        try {
+            output.write(json.encodeToString(pkg).toByteArray())
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+        packageState.value = readPackages()
+    }
+
+    internal fun remove(pkg: JsPackage) {
+        check(File(directory, "${pkg.pkg}.json").delete()) { "Cannot remove extension" }
+        packageState.value = readPackages()
+    }
+
+    internal fun call(pkg: JsPackage, handler: String, vararg arguments: JsonElement): JsonElement =
+        JsRuntime { name, args -> bridge(pkg, name, args) }.call(pkg.script, handler, JsonArray(arguments.toList()))
+
+    private fun bridge(pkg: JsPackage, name: String, args: JsonArray): JsonElement {
+        fun arg(index: Int) = args.getOrNull(index)?.jsonPrimitive?.contentOrNull.orEmpty()
+        val prefs = context.getSharedPreferences("js_${pkg.pkg}", Context.MODE_PRIVATE)
+        return when (name) {
+            "log" -> JsonNull
+            "getPref" -> prefs.getString(arg(0), null)?.let { json.parseToJsonElement(it) } ?: JsonNull
+            "setPref" -> {
+                prefs.edit().putString(arg(0), args[1].toString()).apply()
+                JsonNull
+            }
+            "base64Encode" -> JsonPrimitive(Base64.encodeToString(arg(0).toByteArray(), Base64.NO_WRAP))
+            "base64Decode" -> JsonPrimitive(String(Base64.decode(arg(0), Base64.DEFAULT)))
+            "extractRegex" -> JsonArray(
+                Regex(arg(1)).findAll(arg(0)).take(10_000).map {
+                    JsonPrimitive(it.groupValues.getOrElse(1) { _ -> it.value })
+                }.toList(),
+            )
+            "queryAll" -> JsonArray(
+                Jsoup.parse(arg(0)).select(arg(1)).take(10_000).map { element ->
+                    buildJsonObject {
+                        put("text", element.text())
+                        put("html", element.html())
+                        put("attrs", buildJsonObject { element.attributes().forEach { put(it.key, it.value) } })
+                    }
+                },
+            )
+            "request" -> {
+                require(arg(0).startsWith("https://")) { "Extension requests must use HTTPS" }
+                val method = arg(1).ifBlank { "GET" }.uppercase()
+                val request = Request.Builder().url(arg(0))
+                (args.getOrNull(2) as? JsonObject)?.forEach { (key, value) ->
+                    request.header(key, value.jsonPrimitive.content)
+                }
+                val contentType = (args.getOrNull(2) as? JsonObject)?.entries
+                    ?.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value?.jsonPrimitive?.content
+                    ?: "text/plain"
+                request.method(
+                    method,
+                    if (method in
+                        listOf("GET", "HEAD")
+                    ) {
+                        null
+                    } else {
+                        arg(3).toRequestBody(contentType.toMediaType())
+                    },
+                )
+                network.client.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
+                    .newCall(request.build()).execute().use { response ->
+                        val bytes = response.body.byteStream().readBytesBounded(4 * 1024 * 1024)
+                        require(bytes.size <= 4 * 1024 * 1024) { "Extension response exceeds 4 MiB" }
+                        buildJsonObject {
+                            put("ok", response.isSuccessful)
+                            put("status", response.code)
+                            put("body", bytes.toString(Charsets.UTF_8))
+                            put("finalUrl", response.request.url.toString())
+                            put("error", if (response.isSuccessful) "" else "HTTP ${response.code}")
+                            put(
+                                "headers",
+                                buildJsonObject {
+                                    response.headers.names().forEach { put(it, response.header(it).orEmpty()) }
+                                },
+                            )
+                        }
+                    }
+            }
+            else -> error("Unknown host API: $name")
+        }
+    }
+}

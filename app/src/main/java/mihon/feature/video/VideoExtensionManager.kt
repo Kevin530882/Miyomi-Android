@@ -113,6 +113,7 @@ class VideoExtensionManager(
     private val json: Json,
     private val sourcePreferences: SourcePreferences,
     @AppCoroutineScope private val scope: CoroutineScope,
+    private val jsPackages: mihon.feature.javascript.JsPackages,
 ) {
     private val prefs = context.getSharedPreferences("video_extension_repositories", Context.MODE_PRIVATE)
     private val lock = Mutex()
@@ -382,6 +383,11 @@ class VideoExtensionManager(
     suspend fun uninstall(pkg: String) = lock.withLock {
         withContext(Dispatchers.IO) {
             require(installed.value.any { it.pkg == pkg && it.private })
+            jsPackages.packages.value.firstOrNull { it.pkg == pkg && it.kind == "video" }?.let {
+                jsPackages.remove(it)
+                _installed.value = loadExtensions()
+                return@withContext
+            }
             val metadata = File(directory, "$pkg.package.json")
             val compiled = metadata.takeIf {
                 it.isFile
@@ -555,7 +561,18 @@ class VideoExtensionManager(
                 )
             }
         }
-        return (apks + loadCompiled(forcePackage)).groupBy {
+        val scripts = jsPackages.packages.value.filter { it.kind == "video" }.map { pkg ->
+            InstalledVideoExtension(
+                pkg.pkg,
+                pkg.name,
+                pkg.versionCode,
+                listOf(mihon.feature.javascript.JsVideoSource(pkg, jsPackages)),
+                private = true,
+                libVersion = 14.0,
+                versionName = pkg.versionCode.toString(),
+            )
+        }
+        return (apks + loadCompiled(forcePackage) + scripts).groupBy {
             it.pkg
         }.values.map { versions -> versions.maxBy { it.versionCode } }
     }

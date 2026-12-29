@@ -117,6 +117,8 @@ interface AppGraph : ViewModelGraph {
     val protoBuf: ProtoBuf
     val xml: XML
     val videoExtensions: mihon.feature.video.VideoExtensionManager
+    val jsPackages: mihon.feature.javascript.JsPackages
+    val cloudSync: mihon.feature.sync.CloudSync
     val videoStore: mihon.feature.video.VideoStore
     val updatesIndicators: mihon.feature.video.UpdatesIndicators
     val videoLibrary: mihon.feature.video.VideoLibrary
