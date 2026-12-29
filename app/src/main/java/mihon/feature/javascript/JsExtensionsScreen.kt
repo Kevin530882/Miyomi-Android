@@ -11,6 +11,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,6 +44,9 @@ object JsExtensionsScreen : Screen() {
         var pending by remember { mutableStateOf<String?>(null) }
         var message by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
+        var repositoryUrl by remember { mutableStateOf("") }
+        var loadedRepositoryUrl by remember { mutableStateOf("") }
+        var entries by remember { mutableStateOf<List<JsRepository.Entry>>(emptyList()) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 scope.launch {
@@ -65,11 +69,36 @@ object JsExtensionsScreen : Screen() {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "Import a Miyomi SDK v1 JSON package. Installed scripts appear alongside your existing sources. Extension repository support will be added separately.",
+                    "Import a Miyomi SDK v1 JSON package. Installed scripts appear alongside your existing sources. Repository scripts require the same explicit trust confirmation as local packages.",
                 )
                 Button(onClick = {
                     picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                 }, enabled = !busy) { Text("Import extension") }
+                OutlinedTextField(value = repositoryUrl, onValueChange = { repositoryUrl = it }, label = { Text("HTTPS JavaScript index URL") }, enabled = !busy)
+                Button(enabled = !busy && repositoryUrl.isNotBlank(), onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val url = repositoryUrl.trim()
+                            entries = manager.repositoryEntries(url)
+                            loadedRepositoryUrl = url
+                            message = "Repository loaded. Install only code from publishers you trust."
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { message = e.message.orEmpty() }
+                        finally { busy = false }
+                    }
+                }) { Text("Load repository") }
+                entries.forEach { entry ->
+                    TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            try { pending = manager.repositoryPackage(loadedRepositoryUrl, entry) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { message = e.message.orEmpty() }
+                            finally { busy = false }
+                        }
+                    }) { Text("${entry.name} · ${entry.kind} · v${entry.versionCode}${if (entry.nsfw != 0) " · Restricted/mixed" else ""} — import/update") }
+                }
                 if (message.isNotEmpty()) Text(message)
                 packages.forEach { pkg ->
                     Text("${pkg.name} Â· ${pkg.kind} Â· v${pkg.versionCode}")

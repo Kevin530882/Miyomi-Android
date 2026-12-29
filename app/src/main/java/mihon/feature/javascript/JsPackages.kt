@@ -40,6 +40,7 @@ internal data class JsPackage(
     val language: String = "en",
     val versionCode: Long = 1,
     val apiVersion: Int = 1,
+    val nsfw: Int = 1,
 )
 
 @Inject
@@ -61,7 +62,7 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         require(pkg.kind in listOf("video", "comic") && pkg.apiVersion == 1) {
             "Unsupported extension API or media kind"
         }
-        require(pkg.name.isNotBlank() && pkg.versionCode > 0)
+        require(pkg.name.isNotBlank() && pkg.versionCode > 0 && pkg.nsfw in 0..1)
         require(pkg.baseUrl.startsWith("https://")) { "Source URL must use HTTPS" }
         require(pkg.script.toByteArray().size <= 2 * 1024 * 1024) { "Script exceeds 2 MiB" }
     }
@@ -102,6 +103,12 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
             throw e
         }
         packageState.value = readPackages()
+    }
+
+    internal suspend fun repositoryEntries(url: String) = withContext(Dispatchers.IO) { JsRepository.index(network.client, url) }
+
+    internal suspend fun repositoryPackage(url: String, entry: JsRepository.Entry) = withContext(Dispatchers.IO) {
+        JsRepository.packageData(network.client, url, entry)
     }
 
     internal fun remove(pkg: JsPackage) {
