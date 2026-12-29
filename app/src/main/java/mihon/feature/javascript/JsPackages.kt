@@ -81,7 +81,7 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
             "Unsupported extension API or media kind"
         }
         require(pkg.name.isNotBlank() && pkg.versionCode > 0 && pkg.nsfw in 0..1)
-        require(pkg.baseUrl.startsWith("https://")) { "Source URL must use HTTPS" }
+        JsHttpPolicy.requireUrl(pkg.baseUrl, allowHttp = true)
         require(pkg.script.toByteArray().size <= 2 * 1024 * 1024) { "Script exceeds 2 MiB" }
     }
 
@@ -196,6 +196,13 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
 
     internal fun call(pkg: JsPackage, handler: String, vararg arguments: JsonElement): JsonElement =
         JsRuntime { name, args -> bridge(pkg, name, args) }.call(pkg.script, handler, JsonArray(arguments.toList()))
+            .also {
+                JsHttpPolicy.validateResult(
+                    it,
+                    context.appGraph.sourcePreferences.allowInsecureJsHttp.get(),
+                    pages = handler == "getPages",
+                )
+            }
 
     private fun bridge(pkg: JsPackage, name: String, args: JsonArray): JsonElement {
         fun arg(index: Int) = args.getOrNull(index)?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -224,7 +231,8 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
                 },
             )
             "request" -> {
-                require(arg(0).startsWith("https://")) { "Extension requests must use HTTPS" }
+                val allowHttp = context.appGraph.sourcePreferences.allowInsecureJsHttp.get()
+                JsHttpPolicy.requireUrl(arg(0), allowHttp)
                 val method = arg(1).ifBlank { "GET" }.uppercase()
                 val request = Request.Builder().url(arg(0))
                 (args.getOrNull(2) as? JsonObject)?.forEach { (key, value) ->
@@ -243,8 +251,9 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
                         arg(3).toRequestBody(contentType.toMediaType())
                     },
                 )
-                network.client.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
+                network.client.newBuilder().followSslRedirects(allowHttp).callTimeout(10, TimeUnit.SECONDS).build()
                     .newCall(request.build()).execute().use { response ->
+                        JsHttpPolicy.requireUrl(response.request.url.toString(), allowHttp)
                         val bytes = response.body.byteStream().readBytesBounded(4 * 1024 * 1024)
                         require(bytes.size <= 4 * 1024 * 1024) { "Extension response exceeds 4 MiB" }
                         buildJsonObject {

@@ -116,7 +116,7 @@ internal object JsRepository {
             require(it.kind in listOf("comic", "video") && it.apiVersion == 1 && it.versionCode > 0)
             require(it.packageSize in 1..3 * 1024 * 1024 && it.packageSha256.matches(Regex("[a-f0-9]{64}")))
             // Older saved catalogues predate the optional Browse metadata fields.
-            require(it.language.isNotBlank() && (it.baseUrl.isEmpty() || it.baseUrl.startsWith("https://")))
+            require(it.language.isNotBlank() && (it.baseUrl.isEmpty() || runCatching { JsHttpPolicy.requireUrl(it.baseUrl, allowHttp = true) }.isSuccess))
         }
     }
 

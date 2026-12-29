@@ -43,6 +43,20 @@ class JsSourcesTest {
     }
 
     @Test
+    fun `same chapter slug uses each parent title without changing identity`() = runTest {
+        val source = JsComicSource(pkg, host)
+        val chapter = SChapter.create().also { it.url = "chapter-1" }
+        for (title in listOf("/manga/first/", "/manga/second/")) {
+            every {
+                host.call(pkg, "getPages", JsonPrimitive("chapter-1"), JsonPrimitive(title))
+            } returns Json.parseToJsonElement("""[{"url":"https://example.invalid${title}page.png"}]""")
+            source.getPageListWithTitle(chapter, title).single().imageUrl shouldBe
+                "https://example.invalid${title}page.png"
+            chapter.url shouldBe "chapter-1"
+        }
+    }
+
+    @Test
     @Suppress("DEPRECATION")
     fun `video adapter preserves stream headers`() = runTest {
         val videoPackage = pkg.copy(kind = "video")

@@ -46,6 +46,11 @@ object SettingsBrowseScreen : SearchableSettings {
                 title = stringResource(MR.strings.label_sources),
                 preferenceItems = listOf(
                     Preference.PreferenceItem.SwitchPreference(
+                        preference = sourcePreferences.allowInsecureJsHttp,
+                        title = androidx.compose.ui.res.stringResource(R.string.js_allow_http_sources),
+                        subtitle = androidx.compose.ui.res.stringResource(R.string.js_allow_http_sources_summary),
+                    ),
+                    Preference.PreferenceItem.SwitchPreference(
                         preference = sourcePreferences.hideInLibraryItems,
                         title = stringResource(MR.strings.pref_hide_in_library_items),
                     ),

@@ -108,8 +108,15 @@ internal class JsComicSource(private val pkg: JsPackage, private val host: JsPac
             },
         )
     }
-    override suspend fun getPageList(chapter: SChapter) = withContext(Dispatchers.IO) {
-        host.call(pkg, "getPages", JsonPrimitive(chapter.url)).jsonArray.mapIndexed { index, value ->
+    override suspend fun getPageList(chapter: SChapter) = getPageListWithTitle(chapter, null)
+
+    internal suspend fun getPageListWithTitle(chapter: SChapter, mangaUrl: String?) = withContext(Dispatchers.IO) {
+        val result = if (mangaUrl == null) {
+            host.call(pkg, "getPages", JsonPrimitive(chapter.url))
+        } else {
+            host.call(pkg, "getPages", JsonPrimitive(chapter.url), JsonPrimitive(mangaUrl))
+        }
+        result.jsonArray.mapIndexed { index, value ->
             val url = if (value is JsonPrimitive) value.content else value.jsonObject.text("url")
             if (value is JsonObject) {
                 val headers = Headers.Builder()

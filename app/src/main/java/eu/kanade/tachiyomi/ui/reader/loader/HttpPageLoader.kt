@@ -16,6 +16,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.data.cache.ChapterCache
+import mihon.feature.javascript.JsComicSource
 import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -28,6 +29,7 @@ internal class HttpPageLoader(
     private val chapterCache: ChapterCache,
     private val appScope: CoroutineScope,
     private val canLoadAhead: () -> Boolean,
+    private val mangaUrl: String = "",
 ) : PageLoader() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -43,7 +45,11 @@ internal class HttpPageLoader(
      */
     override suspend fun getPages(): List<ReaderPage> {
         val pages = chapterCache.getPageList(chapter.chapter)
-            ?: source.getPageList(chapter.chapter.toSChapter())
+            ?: if (source is JsComicSource) {
+                source.getPageListWithTitle(chapter.chapter.toSChapter(), mangaUrl)
+            } else {
+                source.getPageList(chapter.chapter.toSChapter())
+            }
         return pages.mapIndexed { index, page ->
             // Don't trust sources and use our own indexing
             ReaderPage(index, page.url, page.imageUrl).also {

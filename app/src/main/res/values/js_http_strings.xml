@@ -1,0 +1,4 @@
+<resources>
+    <string name="js_allow_http_sources">Allow HTTP source requests</string>
+    <string name="js_allow_http_sources_summary">Allow JavaScript sources to use unencrypted HTTP. Only enable for sources you trust.</string>
+</resources>
