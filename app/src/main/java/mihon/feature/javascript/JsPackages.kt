@@ -41,6 +41,7 @@ internal data class JsPackage(
     val versionCode: Long = 1,
     val apiVersion: Int = 1,
     val nsfw: Int = 1,
+    val repositoryUrl: String? = null,
 )
 
 @Inject
@@ -50,6 +51,22 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
     private val json = Json { ignoreUnknownKeys = true }
     private val packageState = MutableStateFlow(readPackages())
     internal val packages = packageState.asStateFlow()
+    private val repositoryFile = android.util.AtomicFile(File(context.filesDir, "javascript_repositories.json"))
+    private val repositoryStore = JsRepositoryStore(
+        readText = { runCatching { repositoryFile.openRead().bufferedReader().use { it.readText() } }.getOrNull() },
+        writeText = { data ->
+            val output = repositoryFile.startWrite()
+            try {
+                output.write(data.toByteArray())
+                repositoryFile.finishWrite(output)
+            } catch (error: Exception) {
+                repositoryFile.failWrite(output)
+                throw error
+            }
+        },
+    )
+    internal val repositories = repositoryStore.repositories
+    internal val repositoryLoadError get() = repositoryStore.loadError
 
     private fun readPackages(): List<JsPackage> = directory.listFiles().orEmpty()
         .filter { it.extension == "json" }.mapNotNull {
@@ -67,10 +84,15 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         require(pkg.script.toByteArray().size <= 2 * 1024 * 1024) { "Script exceeds 2 MiB" }
     }
 
-    internal suspend fun install(data: String) = withContext(Dispatchers.IO) {
+    internal suspend fun install(data: String, repositoryUrl: String? = null) = withContext(Dispatchers.IO) {
         require(data.toByteArray().size <= 3 * 1024 * 1024) { "Package exceeds 3 MiB" }
-        val pkg = json.decodeFromString<JsPackage>(data).also(::validate)
-        val existing = packages.value.firstOrNull { it.pkg == pkg.pkg }
+        val incoming = json.decodeFromString<JsPackage>(data).also(::validate)
+        val existing = packages.value.firstOrNull { it.pkg == incoming.pkg }
+        val origin = repositoryUrl?.let(JsRepository::canonicalUrl)
+        require(origin == null || existing?.repositoryUrl == null || existing.repositoryUrl == origin) {
+            "Updates must use the installed extension's repository"
+        }
+        val pkg = incoming.copy(repositoryUrl = origin ?: existing?.repositoryUrl)
         require(existing == null || (existing.sourceId == pkg.sourceId && existing.kind == pkg.kind)) {
             "Updates must preserve source identity and media kind"
         }
@@ -105,7 +127,15 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         packageState.value = readPackages()
     }
 
-    internal suspend fun repositoryEntries(url: String) = withContext(Dispatchers.IO) { JsRepository.index(network.client, url) }
+    internal suspend fun saveRepository(url: String) = withContext(Dispatchers.IO) {
+        val canonical = JsRepository.canonicalUrl(url)
+        val entries = JsRepository.index(network.client, canonical)
+        repositoryStore.save(canonical, entries)
+    }
+
+    internal suspend fun removeRepository(url: String) = withContext(Dispatchers.IO) {
+        repositoryStore.remove(url)
+    }
 
     internal suspend fun repositoryPackage(url: String, entry: JsRepository.Entry) = withContext(Dispatchers.IO) {
         JsRepository.packageData(network.client, url, entry)

@@ -41,16 +41,27 @@ internal object JsRepository {
             }
     }
 
+    fun canonicalUrl(raw: String): String {
+        val url = raw.trim().toHttpUrl()
+        require(url.isHttps) { "Repository URLs must use HTTPS" }
+        return url.newBuilder().fragment(null).build().toString()
+    }
+
     fun index(client: OkHttpClient, url: String): List<Entry> {
         val entries = json.decodeFromString<Index>(download(client, url, 4 * 1024 * 1024).toString(Charsets.UTF_8)).extensions
+        validateEntries(entries)
+        return entries
+    }
+
+    fun validateEntries(entries: List<Entry>) {
         require(entries.map { it.pkg }.distinct().size == entries.size) { "Duplicate package identity" }
         require(entries.map { it.sourceId }.distinct().size == entries.size) { "Duplicate source identity" }
         entries.forEach {
+            require(it.pkg.matches(Regex("[a-zA-Z0-9_.-]{1,160}")) && it.name.isNotBlank() && it.nsfw in 0..1)
             require(it.sourceId.matches(Regex("[1-9][0-9]*")) && it.sourceId.toLongOrNull()?.let { id -> id > 0 } == true)
             require(it.kind in listOf("comic", "video") && it.apiVersion == 1 && it.versionCode > 0)
             require(it.packageSize in 1..3 * 1024 * 1024 && it.packageSha256.matches(Regex("[a-f0-9]{64}")))
         }
-        return entries
     }
 
     fun packageData(client: OkHttpClient, indexUrl: String, entry: Entry): String {

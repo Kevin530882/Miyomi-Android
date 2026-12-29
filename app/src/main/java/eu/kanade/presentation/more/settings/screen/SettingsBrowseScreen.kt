@@ -42,6 +42,11 @@ object SettingsBrowseScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.label_sources),
                 preferenceItems = listOf(
+                    Preference.PreferenceItem.TextPreference(
+                        title = "JavaScript repositories",
+                        subtitle = "Shared comic/video sources · saved catalogues and installed extensions",
+                        onClick = { navigator.push(mihon.feature.javascript.JsExtensionsScreen) },
+                    ),
                     Preference.PreferenceItem.SwitchPreference(
                         preference = sourcePreferences.hideInLibraryItems,
                         title = stringResource(MR.strings.pref_hide_in_library_items),

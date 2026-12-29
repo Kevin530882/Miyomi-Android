@@ -107,9 +107,6 @@ object SettingsDataScreen : SearchableSettings {
             Preference.PreferenceItem.TextPreference(title = "Google Drive sync", onClick = {
                 navigator.push(mihon.feature.sync.CloudSyncScreen)
             }),
-            Preference.PreferenceItem.TextPreference(title = "JavaScript extensions", onClick = {
-                navigator.push(mihon.feature.javascript.JsExtensionsScreen)
-            }),
             getDataGroup(),
             getExportGroup(),
         )
