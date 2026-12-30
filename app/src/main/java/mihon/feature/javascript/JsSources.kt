@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate
 import eu.kanade.tachiyomi.animesource.model.SAnimeSeasonUpdate
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -18,20 +19,29 @@ import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 internal fun JsonObject.text(key: String): String = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
+private fun JsonObject.tracks(key: String): List<Track> = (get(key) as? JsonArray).orEmpty().map { item ->
+    val row = item.jsonObject
+    val url = row.text("url")
+    JsHttpPolicy.requireUrl(url, allowHttp = true)
+    Track(url, row.text("label").ifBlank { row.text("language") }.ifBlank { "Unknown" })
+}
 private fun JsonObject.number(key: String) = get(key)?.jsonPrimitive?.doubleOrNull
 private fun JsonObject.genres() = (get("genres") as? JsonArray)?.joinToString(", ") { it.jsonPrimitive.content }
 private fun JsonObject.statusCode() = when (text("status")) {
@@ -69,6 +79,7 @@ internal class JsComicSource(private val pkg: JsPackage, private val host: JsPac
     override val lang = pkg.language
     override val baseUrl = pkg.baseUrl
     override val supportsLatest = true
+    override val client by lazy { super.client.newBuilder().addInterceptor(JsTileImageInterceptor).build() }
     private val pageHeaders = java.util.concurrent.ConcurrentHashMap<String, Headers>()
     private suspend fun catalog(handler: String, vararg args: JsonElement) = withContext(Dispatchers.IO) {
         val result = host.call(pkg, handler, *args).jsonObject
@@ -117,7 +128,17 @@ internal class JsComicSource(private val pkg: JsPackage, private val host: JsPac
             host.call(pkg, "getPages", JsonPrimitive(chapter.url), JsonPrimitive(mangaUrl))
         }
         result.jsonArray.mapIndexed { index, value ->
-            val url = if (value is JsonPrimitive) value.content else value.jsonObject.text("url")
+            val rawUrl = if (value is JsonPrimitive) value.content else value.jsonObject.text("url")
+            val transform = (value as? JsonObject)?.get("imageTransform")?.let {
+                Json.decodeFromJsonElement<JsImageTiles>(it)
+            }
+            val url = if (transform ==
+                null
+            ) {
+                rawUrl
+            } else {
+                rawUrl.toHttpUrl().newBuilder().fragment(transform.fragment()).build().toString()
+            }
             if (value is JsonObject) {
                 val headers = Headers.Builder()
                 (value["headers"] as? JsonObject)?.forEach { (k, v) -> headers.add(k, v.jsonPrimitive.content) }
@@ -126,8 +147,12 @@ internal class JsComicSource(private val pkg: JsPackage, private val host: JsPac
             Page(index, chapter.url, url)
         }
     }
-    override fun imageRequest(page: Page): Request = Request.Builder().url(page.imageUrl!!)
-        .headers(pageHeaders[page.imageUrl] ?: headers).build()
+    override fun imageRequest(page: Page): Request {
+        val image = page.imageUrl!!.toHttpUrl()
+        val transform = JsImageTiles.fromFragment(image.fragment)
+        return Request.Builder().url(if (transform == null) image else image.newBuilder().fragment(null).build())
+            .headers(pageHeaders[page.imageUrl] ?: headers).tag(JsImageTiles::class.java, transform).build()
+    }
 }
 
 internal class JsVideoSource(private val pkg: JsPackage, private val host: JsPackages) : AnimeSource {
@@ -194,6 +219,8 @@ internal class JsVideoSource(private val pkg: JsPackage, private val host: JsPac
                     dto.text("quality")
                 },
                 headers = headers.build(),
+                subtitleTracks = dto.tracks("subtitles"),
+                audioTracks = dto.tracks("audioTracks"),
             )
         }
     }

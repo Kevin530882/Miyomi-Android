@@ -75,7 +75,8 @@ internal class JsRuntime(
     companion object {
         private val BOOTSTRAP = """
             var miyomi = {};
-            ['request','base64Encode','base64Decode','extractRegex','queryAll','getPref','setPref','log'].forEach(function(name) {
+            ['getCapabilities','creatorCatalogue','requestNoRedirect','request',
+             'base64Encode','base64Decode','extractRegex','queryAll','getPref','setPref','log'].forEach(function(name) {
                 miyomi[name] = function() { return JSON.parse(__host(name, JSON.stringify(Array.prototype.slice.call(arguments)))); };
             });
             var console = { log: miyomi.log, warn: miyomi.log, error: miyomi.log };

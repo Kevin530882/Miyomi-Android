@@ -50,6 +50,9 @@ internal data class JsPackage(
 class JsPackages(private val context: Context, private val network: NetworkHelper) {
     private val directory = File(context.filesDir, "javascript_extensions").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
+    private val creatorCatalogue by lazy {
+        JsCreatorCatalogue(File(context.cacheDir, "js_creator_catalogues"), network.client)
+    }
     private val packageState = MutableStateFlow(readPackages())
     internal val packages = packageState.asStateFlow()
     private val repositoryFile = android.util.AtomicFile(File(context.filesDir, "javascript_repositories.json"))
@@ -208,6 +211,21 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         fun arg(index: Int) = args.getOrNull(index)?.jsonPrimitive?.contentOrNull.orEmpty()
         val prefs = context.getSharedPreferences("js_${pkg.pkg}", Context.MODE_PRIVATE)
         return when (name) {
+            "getCapabilities" -> JsonArray(
+                listOf(
+                    JsonPrimitive("imageTiles"),
+                    JsonPrimitive("creatorCatalogue"),
+                    JsonPrimitive("externalSubtitles"),
+                    JsonPrimitive("externalAudio"),
+                    JsonPrimitive("manualRedirects"),
+                ),
+            )
+            "creatorCatalogue" -> {
+                require(arg(0) == pkg.baseUrl.trimEnd('/') + "/api/v1/creators") {
+                    "Creator catalogue must use the installed source's public endpoint"
+                }
+                creatorCatalogue.query(pkg.pkg, arg(0), arg(1), arg(2).toInt(), arg(3))
+            }
             "log" -> JsonNull
             "getPref" -> prefs.getString(arg(0), null)?.let { json.parseToJsonElement(it) } ?: JsonNull
             "setPref" -> {
@@ -225,12 +243,22 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
                 Jsoup.parse(arg(0)).select(arg(1)).take(10_000).map { element ->
                     buildJsonObject {
                         put("text", element.text())
+                        put("ownText", element.ownText())
+                        put(
+                            "previousText",
+                            if (element.tagName() == "p") {
+                                generateSequence(element.previousElementSibling()) { it.previousElementSibling() }
+                                    .firstOrNull { it.text().isNotBlank() }?.text().orEmpty()
+                            } else {
+                                ""
+                            },
+                        )
                         put("html", element.html())
                         put("attrs", buildJsonObject { element.attributes().forEach { put(it.key, it.value) } })
                     }
                 },
             )
-            "request" -> {
+            "request", "requestNoRedirect" -> {
                 val allowHttp = context.appGraph.sourcePreferences.allowInsecureJsHttp.get()
                 JsHttpPolicy.requireUrl(arg(0), allowHttp)
                 val method = arg(1).ifBlank { "GET" }.uppercase()
@@ -251,7 +279,9 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
                         arg(3).toRequestBody(contentType.toMediaType())
                     },
                 )
-                network.client.newBuilder().followSslRedirects(allowHttp).callTimeout(10, TimeUnit.SECONDS).build()
+                network.client.newBuilder().followRedirects(
+                    name != "requestNoRedirect",
+                ).followSslRedirects(allowHttp).callTimeout(10, TimeUnit.SECONDS).build()
                     .newCall(request.build()).execute().use { response ->
                         JsHttpPolicy.requireUrl(response.request.url.toString(), allowHttp)
                         val bytes = response.body.byteStream().readBytesBounded(4 * 1024 * 1024)
