@@ -10,7 +10,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal object JsHttpPolicy {
     fun requireUrl(value: String, allowHttp: Boolean) {
         val url = value.toHttpUrlOrNull()
-        require(url != null && (url.isHttps || allowHttp)) {
+        require(url != null) { "Invalid source URL: $value" }
+        require(url.isHttps || allowHttp) {
             "HTTP source requests are disabled. Enable them in Settings → Browse for trusted sources."
         }
     }
@@ -21,7 +22,8 @@ internal object JsHttpPolicy {
             is JsonObject -> value.forEach { (key, item) ->
                 if (key in setOf("url", "coverUrl") && item is JsonPrimitive) {
                     item.contentOrNull?.takeIf {
-                        pages || key == "coverUrl" || it.contains("://") || it.startsWith("//")
+                        pages || key == "coverUrl" || Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(it) ||
+                            it.startsWith("//")
                     }?.let {
                         requireUrl(it, allowHttp)
                     }

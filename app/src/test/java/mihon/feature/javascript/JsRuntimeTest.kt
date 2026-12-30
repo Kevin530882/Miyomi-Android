@@ -14,6 +14,19 @@ import org.junit.jupiter.api.Test
 
 class JsRuntimeTest {
     @Test
+    fun `checked host network failures retain their cause instead of a ClassCastException`() {
+        val networkError = java.io.IOException("Source HTTP 403: open the source WebView")
+        val error = shouldThrowAny {
+            JsRuntime { _, _ -> throw networkError }.call(
+                "function getDetails() { return miyomi.request('https://source.invalid', 'GET', {}, null); }",
+                "getDetails",
+            )
+        }
+        (error is org.mozilla.javascript.WrappedException) shouldBe true
+        (error as org.mozilla.javascript.WrappedException).wrappedException shouldBe networkError
+    }
+
+    @Test
     fun `calls the iOS handler contract with JSON values and synchronous HTTP bridge`() {
         val runtime = JsRuntime { method, args ->
             method shouldBe "request"

@@ -406,8 +406,8 @@ class VideoExtensionManager(
     suspend fun uninstall(pkg: String) = lock.withLock {
         withContext(Dispatchers.IO) {
             require(installed.value.any { it.pkg == pkg && it.private })
-            jsPackages.packages.value.firstOrNull { it.pkg == pkg && it.kind == "video" }?.let {
-                jsPackages.remove(it)
+            jsPackages.packages.value.firstOrNull { jsPackages.packageName(it) == pkg && it.kind == "video" }?.let {
+                jsPackages.removeByPackage(pkg)
                 _installed.value = loadExtensions()
                 return@withContext
             }
@@ -584,20 +584,17 @@ class VideoExtensionManager(
                 )
             }
         }
-        val scripts = jsPackages.packages.value.filter { it.kind == "video" }.map { pkg ->
+        val scripts = jsPackages.installedGroups("video").map { members ->
+            val pkg = members.first()
             InstalledVideoExtension(
-                pkg.pkg,
+                jsPackages.packageName(pkg),
                 pkg.name,
-                pkg.versionCode,
-                listOf(mihon.feature.javascript.JsVideoSource(pkg, jsPackages)),
+                members.sumOf { it.versionCode },
+                members.map { mihon.feature.javascript.JsVideoSource(it, jsPackages) },
                 private = true,
                 libVersion = 14.0,
-                versionName = pkg.versionCode.toString(),
-                contentWarning = when (pkg.contentWarning.uppercase()) {
-                    "MIXED" -> ContentWarning.MIXED
-                    "NSFW" -> ContentWarning.NSFW
-                    else -> if (pkg.nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
-                },
+                versionName = members.maxOf { it.versionCode }.toString(),
+                contentWarning = jsPackages.groupContentWarning(members),
                 isJavaScript = true,
                 sourceRepositoryUrl = pkg.repositoryUrl,
             )

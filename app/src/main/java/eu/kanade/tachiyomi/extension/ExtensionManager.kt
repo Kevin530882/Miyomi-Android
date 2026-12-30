@@ -88,7 +88,7 @@ class ExtensionManager(
         jsPackages.packages,
         availableExtensionListFlow,
     ) { loaded, scripts, available ->
-        loaded + scripts.filter { it.kind == "comic" }.map { script -> script.toLoadedExtension(available) }
+        loaded + jsPackages.installedGroups("comic", scripts).map { group -> group.toLoadedExtension(available) }
     }
 
     val updatesCount = loadedExtensionsFlow.map { extensions -> extensions.count { it.hasUpdate && !it.isObsolete } }
@@ -182,32 +182,32 @@ class ExtensionManager(
 
     fun getSourceData(id: Long) = availableExtensionsSourcesData[id]
 
-    private fun JsPackage.toLoadedExtension(available: List<Extension.Available>): Extension.Loaded {
-        val store = repositoryUrl?.let(jsPackages::extensionStore)
-        val installed = Extension.Loaded(
-            name = name,
-            pkgName = pkg,
-            versionName = versionCode.toString(),
-            versionCode = versionCode,
-            libVersion = 1.6,
-            lang = language,
-            contentWarning = when (contentWarning.uppercase()) {
-                "MIXED" -> ContentWarning.MIXED
-                "NSFW" -> ContentWarning.NSFW
-                else -> if (nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
-            },
-            isShared = false,
-            signatures = emptyList(),
-            pkgFactory = null,
-            sources = listOf(JsComicSource(this, jsPackages)),
-            store = store,
-            isJavaScript = true,
-            sourceRepositoryUrl = repositoryUrl,
-        )
-        return installed.copy(
-            isObsolete = available.isNotEmpty() && installed.findListing(available) == null,
-            hasUpdate = installed.findUpdate(available) != null,
-        )
+    private fun List<JsPackage>.toLoadedExtension(available: List<Extension.Available>): Extension.Loaded {
+        val members = this
+        val first = first()
+        return first.run {
+            val store = repositoryUrl?.let(jsPackages::extensionStore)
+            val installed = Extension.Loaded(
+                name = name,
+                pkgName = jsPackages.packageName(this),
+                versionName = versionCode.toString(),
+                versionCode = members.sumOf { it.versionCode },
+                libVersion = 1.6,
+                lang = if (jsPackages.packageName(this) != pkg) "all" else language,
+                contentWarning = jsPackages.groupContentWarning(members),
+                isShared = false,
+                signatures = emptyList(),
+                pkgFactory = null,
+                sources = members.map { JsComicSource(it, jsPackages) },
+                store = store,
+                isJavaScript = true,
+                sourceRepositoryUrl = repositoryUrl,
+            )
+            installed.copy(
+                isObsolete = available.isNotEmpty() && installed.findListing(available) == null,
+                hasUpdate = installed.findUpdate(available) != null,
+            )
+        }
     }
 
     /**
@@ -279,8 +279,7 @@ class ExtensionManager(
         initialized.await()
         setAvailableExtensions(extensions)
 
-        val scriptExtensions = jsPackages.packages.value
-            .filter { it.kind == "comic" }
+        val scriptExtensions = jsPackages.installedGroups("comic")
             .map { it.toLoadedExtension(availableExtensionListFlow.value) }
         val names = (loadedExtensionMapFlow.value.values + scriptExtensions + notLoadedExtensionMapFlow.value.values)
             .filter { it.hasUpdate }
@@ -543,8 +542,7 @@ class ExtensionManager(
     }
 
     private fun updatePendingUpdatesCount() {
-        val scriptUpdateCount = jsPackages.packages.value
-            .filter { it.kind == "comic" }
+        val scriptUpdateCount = jsPackages.installedGroups("comic")
             .count {
                 it.toLoadedExtension(availableExtensionListFlow.value).let { loaded ->
                     loaded.hasUpdate &&

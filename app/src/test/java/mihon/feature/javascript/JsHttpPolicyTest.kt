@@ -6,6 +6,15 @@ import org.junit.jupiter.api.Test
 
 class JsHttpPolicyTest {
     @Test
+    fun `serialized Movies Mod unit identity is opaque even when it contains HTTPS`() {
+        val identity = Json.parseToJsonElement(
+            """{"url":"{\"urls\":[{\"url\":\"https://host.invalid/file\"}]}"}""",
+        )
+        JsHttpPolicy.validateResult(identity, false)
+        shouldThrowAny { JsHttpPolicy.validateResult(identity, false, pages = true) }
+    }
+
+    @Test
     fun `opaque source identities may contain colons while media URLs stay validated`() {
         JsHttpPolicy.validateResult(
             Json.parseToJsonElement("""{"url":"hardcore-leveling-warrior:-earth-game#236"}"""),

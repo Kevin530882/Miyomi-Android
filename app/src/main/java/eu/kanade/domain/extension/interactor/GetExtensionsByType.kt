@@ -44,6 +44,9 @@ class GetExtensionsByType(
                         extension.contentWarning in enabledContentWarnings
                 }
                 .flatMap { ext ->
+                    if (ext.isJavaScript && ext.sources.size > 1) {
+                        return@flatMap if (ext.sources.any { it.lang in enabledLanguages }) listOf(ext) else emptyList()
+                    }
                     ext.sources.filter { it.lang in enabledLanguages }
                         .map {
                             ext.copy(

@@ -43,7 +43,10 @@ class JsBrowseIntegrationTest {
         sourceRepositoryUrl = url,
     )
 
-    private fun catalog(installed: List<Extension.Loaded>) = GetExtensionsByType(
+    private fun catalog(
+        installed: List<Extension.Loaded>,
+        available: Extension.Available = listing,
+    ) = GetExtensionsByType(
         mockk<SourcePreferences> {
             every { enabledLanguages.changes() } returns flowOf(setOf("en"))
             every { enabledContentWarnings.get() } returns ContentWarning.entries.toSet()
@@ -51,9 +54,23 @@ class JsBrowseIntegrationTest {
         mockk<ExtensionManager> {
             every { loadedExtensionsFlow } returns flowOf(installed)
             every { notLoadedExtensionsFlow } returns flowOf(emptyList())
-            every { availableExtensionsFlow } returns MutableStateFlow(listOf(listing))
+            every { availableExtensionsFlow } returns MutableStateFlow(listOf(available))
         },
     )
+
+    @Test
+    fun `multi source shared package stays one install row with its complete language source set`() = runTest {
+        val group = listing.copy(
+            pkgName = "miyomi.group." + "a".repeat(24),
+            sourcePkgName = "miyomi.group." + "a".repeat(24),
+            lang = "all",
+            sources = listOf(listing.sources.single(), listing.sources.single().copy(id = 2, lang = "es")),
+        )
+        val rows = catalog(emptyList(), group).subscribe().first().available
+        rows.size shouldBe 1
+        rows.single().installPkgName shouldBe group.pkgName
+        rows.single().sources.map { it.id } shouldBe listOf(Long.MAX_VALUE, 2L)
+    }
 
     @Test
     fun `normal browse source row keeps the real package ID for installation`() = runTest {

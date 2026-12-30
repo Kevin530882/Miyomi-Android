@@ -35,6 +35,7 @@ internal object JsRepository {
         val iconUrl: String? = null,
         val contentWarning: String = "",
         val version: String? = null,
+        val packageGroup: String? = null,
     )
 
     @Serializable
@@ -116,7 +117,16 @@ internal object JsRepository {
             require(it.kind in listOf("comic", "video") && it.apiVersion == 1 && it.versionCode > 0)
             require(it.packageSize in 1..3 * 1024 * 1024 && it.packageSha256.matches(Regex("[a-f0-9]{64}")))
             // Older saved catalogues predate the optional Browse metadata fields.
-            require(it.language.isNotBlank() && (it.baseUrl.isEmpty() || runCatching { JsHttpPolicy.requireUrl(it.baseUrl, allowHttp = true) }.isSuccess))
+            require(it.packageGroup == null || it.packageGroup.matches(Regex("miyomi\\.group\\.[a-f0-9]{24}"))) {
+                "Invalid upstream package group"
+            }
+            require(
+                it.language.isNotBlank() &&
+                    (
+                        it.baseUrl.isEmpty() ||
+                            runCatching { JsHttpPolicy.requireUrl(it.baseUrl, allowHttp = true) }.isSuccess
+                        ),
+            )
         }
     }
 
@@ -127,35 +137,47 @@ internal object JsRepository {
         require(kind in listOf("comic", "video"))
         return repositories.flatMap { repository ->
             val store = extensionStore(repository.indexUrl, repository.name)
-            repository.entries.filter { it.kind == kind }.map { entry ->
+            repository.entries.filter { it.kind == kind }.groupBy { it.packageGroup ?: it.pkg }.values.map { entries ->
+                val entry = entries.first()
                 val indexUrl = repository.indexUrl.toHttpUrl()
                 Extension.Available(
                     name = entry.name,
-                    pkgName = entry.pkg,
+                    pkgName = entry.packageGroup ?: entry.pkg,
                     versionName = entry.version ?: entry.versionCode.toString(),
-                    versionCode = entry.versionCode,
+                    versionCode = entries.fold(0L) { total, item -> Math.addExact(total, item.versionCode) },
                     libVersion = 1.6,
-                    lang = entry.language,
-                    contentWarning = when (entry.contentWarning.uppercase()) {
-                        "MIXED" -> ContentWarning.MIXED
-                        "NSFW" -> ContentWarning.NSFW
-                        else -> if (entry.nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
+                    lang = if (entry.packageGroup != null) "all" else entry.language,
+                    contentWarning = entries.map { member ->
+                        when (member.contentWarning.uppercase()) {
+                            "MIXED" -> ContentWarning.MIXED
+                            "NSFW" -> ContentWarning.NSFW
+                            else -> if (member.nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
+                        }
+                    }.maxBy {
+                        if (it == ContentWarning.NSFW) {
+                            2
+                        } else if (it == ContentWarning.MIXED) {
+                            1
+                        } else {
+                            0
+                        }
                     },
-                    sources = listOf(
+                    /* Each source keeps its own language and identity below. */
+                    sources = entries.map { member ->
                         Extension.Available.Source(
-                            id = entry.sourceId.toLong(),
-                            lang = entry.language,
-                            name = entry.name,
-                            baseUrl = entry.baseUrl,
-                        ),
-                    ),
+                            id = member.sourceId.toLong(),
+                            lang = member.language,
+                            name = member.name,
+                            baseUrl = member.baseUrl,
+                        )
+                    },
                     apkUrl = indexUrl.resolve(entry.packageUrl)?.toString() ?: entry.packageUrl,
                     iconUrl = entry.iconUrl?.let(indexUrl::resolve)?.toString().orEmpty(),
                     store = store,
                     isJavaScript = true,
-                    sourcePkgName = entry.pkg,
+                    sourcePkgName = entry.packageGroup ?: entry.pkg,
                     sha256 = entry.packageSha256,
-                    size = entry.packageSize.toLong(),
+                    size = entries.sumOf { it.packageSize.toLong() },
                 )
             }
         }

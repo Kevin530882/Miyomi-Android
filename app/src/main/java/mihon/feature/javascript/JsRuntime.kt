@@ -45,7 +45,13 @@ internal class JsRuntime(
                         checkLimit()
                         val name = Context.toString(args[0])
                         val input = Json.parseToJsonElement(Context.toString(args[1])).jsonArray
-                        val result = host(name, input).toString()
+                        val result = try {
+                            host(name, input).toString()
+                        } catch (error: Exception) {
+                            // Rhino assumes host failures are unchecked. Preserve network failures
+                            // instead of letting the interpreter cast a checked IOException to Error.
+                            throw Context.throwAsScriptRuntimeEx(error)
+                        }
                         checkLimit()
                         return result
                     }

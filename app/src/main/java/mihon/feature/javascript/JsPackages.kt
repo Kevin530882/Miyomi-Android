@@ -9,6 +9,8 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -22,6 +24,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import mihon.app.di.appGraph
+import mihon.domain.extension.model.ContentWarning
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -43,6 +46,7 @@ internal data class JsPackage(
     val nsfw: Int = 1,
     val contentWarning: String = "",
     val repositoryUrl: String? = null,
+    val packageGroup: String? = null,
 )
 
 @Inject
@@ -50,6 +54,7 @@ internal data class JsPackage(
 class JsPackages(private val context: Context, private val network: NetworkHelper) {
     private val directory = File(context.filesDir, "javascript_extensions").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
+    private val installMutex = Mutex()
     private val creatorCatalogue by lazy {
         JsCreatorCatalogue(File(context.cacheDir, "js_creator_catalogues"), network.client)
     }
@@ -89,6 +94,14 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
     }
 
     internal suspend fun install(data: String, repositoryUrl: String? = null) = withContext(Dispatchers.IO) {
+        prepareAndPersist(listOf(data), repositoryUrl)
+    }
+
+    private suspend fun prepareAndPersist(payloads: List<String>, repositoryUrl: String?) = installMutex.withLock {
+        persistPackages(payloads.map { prepareInstall(it, repositoryUrl) })
+    }
+
+    private suspend fun prepareInstall(data: String, repositoryUrl: String?): JsPackage {
         require(data.toByteArray().size <= 3 * 1024 * 1024) { "Package exceeds 3 MiB" }
         val incoming = json.decodeFromString<JsPackage>(data).also(::validate)
         val existing = packages.value.firstOrNull { it.pkg == incoming.pkg }
@@ -96,7 +109,12 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         require(origin == null || existing?.repositoryUrl == null || existing.repositoryUrl == origin) {
             "Updates must use the installed extension's repository"
         }
-        val pkg = incoming.copy(repositoryUrl = origin ?: existing?.repositoryUrl)
+        val savedOrigin = origin ?: existing?.repositoryUrl
+        val group = repositories.value.firstOrNull { it.indexUrl == savedOrigin }?.entries?.firstOrNull {
+            it.pkg ==
+                incoming.pkg
+        }?.packageGroup
+        val pkg = incoming.copy(repositoryUrl = savedOrigin, packageGroup = group ?: existing?.packageGroup)
         require(existing == null || (existing.sourceId == pkg.sourceId && existing.kind == pkg.kind)) {
             "Updates must preserve source identity and media kind"
         }
@@ -119,16 +137,44 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
         }
         // Import validation deliberately has no network or preference bridge.
         JsRuntime { _, _ -> error("Host calls are only available inside extension handlers") }.call(pkg.script, null)
-        val file = android.util.AtomicFile(File(directory, "${pkg.pkg}.json"))
-        val output = file.startWrite()
-        try {
-            output.write(json.encodeToString(pkg).toByteArray())
-            file.finishWrite(output)
-        } catch (e: Exception) {
-            file.failWrite(output)
-            throw e
+        return pkg
+    }
+
+    @Synchronized
+    private fun persistPackages(prepared: List<JsPackage>) {
+        val prior = prepared.associate { pkg ->
+            pkg.pkg to
+                File(directory, "${pkg.pkg}.json").takeIf { it.exists() }?.readBytes()
         }
-        packageState.value = readPackages()
+        fun write(name: String, bytes: ByteArray?) {
+            val file = android.util.AtomicFile(File(directory, "$name.json"))
+            if (bytes == null) {
+                file.delete()
+                return
+            }
+            val output = file.startWrite()
+            try {
+                output.write(bytes)
+                file.finishWrite(output)
+            } catch (error: Exception) {
+                file.failWrite(output)
+                throw error
+            }
+        }
+        try {
+            prepared.forEach { write(it.pkg, json.encodeToString(it).toByteArray()) }
+        } catch (error: Exception) {
+            prior.forEach { (name, bytes) ->
+                try {
+                    write(name, bytes)
+                } catch (restore: Exception) {
+                    error.addSuppressed(restore)
+                }
+            }
+            throw error
+        } finally {
+            packageState.value = readPackages()
+        }
     }
 
     internal suspend fun trySaveRepository(url: String, kind: String): Boolean = withContext(Dispatchers.IO) {
@@ -177,21 +223,59 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
     internal suspend fun installRepositoryPackage(url: String, pkgName: String, kind: String) {
         val repository = repositories.value.firstOrNull { it.indexUrl == JsRepository.canonicalUrl(url) }
             ?: error("JavaScript repository is no longer saved")
-        val entry = repository.entries.firstOrNull { it.pkg == pkgName && it.kind == kind }
-            ?: error("JavaScript extension is no longer listed in this repository")
-        install(repositoryPackage(repository.indexUrl, entry), repository.indexUrl)
+        val requested =
+            repository.entries.firstOrNull { (it.pkg == pkgName || it.packageGroup == pkgName) && it.kind == kind }
+                ?: error("JavaScript extension is no longer listed in this repository")
+        val entries = repository.entries.filter {
+            it.kind == kind && if (requested.packageGroup == null) {
+                it.pkg == requested.pkg
+            } else {
+                it.packageGroup == requested.packageGroup
+            }
+        }
+        // Fetch and hash-check every member before changing installed files.
+        val payloads = entries.map { repositoryPackage(repository.indexUrl, it) }
+        withContext(Dispatchers.IO) { prepareAndPersist(payloads, repository.indexUrl) }
     }
 
     internal suspend fun repositoryPackage(url: String, entry: JsRepository.Entry) = withContext(Dispatchers.IO) {
         JsRepository.packageData(network.client, url, entry)
     }
 
+    @Synchronized
     internal fun removeByPackage(pkgName: String) {
-        val pkg = packages.value.firstOrNull { it.pkg == pkgName }
-            ?: error("JavaScript extension is no longer installed")
-        remove(pkg)
+        val members = packages.value.filter { packageName(it) == pkgName || it.pkg == pkgName }
+        require(members.isNotEmpty()) { "JavaScript extension is no longer installed" }
+        members.forEach { pkg -> check(File(directory, "${pkg.pkg}.json").delete()) { "Cannot remove extension" } }
+        packageState.value = readPackages()
     }
 
+    internal fun packageName(pkg: JsPackage): String = pkg.packageGroup
+        ?: repositories.value.firstOrNull {
+            it.indexUrl == pkg.repositoryUrl
+        }?.entries?.firstOrNull { it.pkg == pkg.pkg }?.packageGroup
+        ?: pkg.pkg
+
+    internal fun groupContentWarning(members: List<JsPackage>): ContentWarning = members.map { member ->
+        when (member.contentWarning.uppercase()) {
+            "MIXED" -> ContentWarning.MIXED
+            "NSFW" -> ContentWarning.NSFW
+            else -> if (member.nsfw == 0) ContentWarning.SAFE else ContentWarning.NSFW
+        }
+    }.maxBy {
+        if (it == ContentWarning.NSFW) {
+            2
+        } else if (it == ContentWarning.MIXED) {
+            1
+        } else {
+            0
+        }
+    }
+
+    internal fun installedGroups(kind: String, installed: List<JsPackage> = packages.value): List<List<JsPackage>> =
+        installed.filter { it.kind == kind }.groupBy { it.repositoryUrl to packageName(it) }.values.toList()
+
+    @Synchronized
     internal fun remove(pkg: JsPackage) {
         check(File(directory, "${pkg.pkg}.json").delete()) { "Cannot remove extension" }
         packageState.value = readPackages()
