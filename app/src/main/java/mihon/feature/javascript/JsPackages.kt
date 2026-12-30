@@ -203,7 +203,7 @@ class JsPackages(private val context: Context, private val network: NetworkHelpe
                 JsHttpPolicy.validateResult(
                     it,
                     context.appGraph.sourcePreferences.allowInsecureJsHttp.get(),
-                    pages = handler == "getPages",
+                    pages = handler == "getPages" || handler == "getStreams",
                 )
             }
 

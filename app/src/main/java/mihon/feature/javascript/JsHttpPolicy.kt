@@ -20,7 +20,9 @@ internal object JsHttpPolicy {
             is JsonArray -> value.forEach { validateResult(it, allowHttp, pages) }
             is JsonObject -> value.forEach { (key, item) ->
                 if (key in setOf("url", "coverUrl") && item is JsonPrimitive) {
-                    item.contentOrNull?.takeIf { it.contains(":") || it.startsWith("//") }?.let {
+                    item.contentOrNull?.takeIf {
+                        pages || key == "coverUrl" || it.contains("://") || it.startsWith("//")
+                    }?.let {
                         requireUrl(it, allowHttp)
                     }
                 } else if (item is JsonArray || item is JsonObject) {

@@ -91,3 +91,7 @@
     public <init>();
     public void destroy();
 }
+
+# Rhino loads VMBridge and built-in constructors by class name/reflection.
+# Keep their names and members in optimized device builds.
+-keep class org.mozilla.javascript.** { *; }

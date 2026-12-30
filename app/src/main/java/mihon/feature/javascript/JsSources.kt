@@ -79,7 +79,9 @@ internal class JsComicSource(private val pkg: JsPackage, private val host: JsPac
     override val lang = pkg.language
     override val baseUrl = pkg.baseUrl
     override val supportsLatest = true
-    override val client by lazy { super.client.newBuilder().addInterceptor(JsTileImageInterceptor).build() }
+    override val client by lazy {
+        super.client.newBuilder().addInterceptor(JsTileImageInterceptor).addInterceptor(JsImageCdnInterceptor).build()
+    }
     private val pageHeaders = java.util.concurrent.ConcurrentHashMap<String, Headers>()
     private suspend fun catalog(handler: String, vararg args: JsonElement) = withContext(Dispatchers.IO) {
         val result = host.call(pkg, handler, *args).jsonObject
